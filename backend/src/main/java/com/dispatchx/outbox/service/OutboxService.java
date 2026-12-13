@@ -2,6 +2,8 @@ package com.dispatchx.outbox.service;
 
 import com.dispatchx.common.dto.PagedResponse;
 import com.dispatchx.common.exception.ResourceNotFoundException;
+import com.dispatchx.common.observability.DispatchXMetrics;
+import com.dispatchx.common.observability.RequestCorrelationFilter;
 import com.dispatchx.outbox.dto.OutboxEventResponse;
 import com.dispatchx.outbox.entity.OutboxEvent;
 import com.dispatchx.outbox.entity.OutboxStatus;
@@ -10,6 +12,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -32,19 +36,33 @@ public class OutboxService {
     private final ObjectMapper objectMapper;
     private final int batchSize;
     private final int maxRetries;
+    private final DispatchXMetrics metrics;
 
     public OutboxService(
             OutboxEventRepository outboxEventRepository,
             EventPublisher eventPublisher,
             ObjectMapper objectMapper,
+            int batchSize,
+            int maxRetries
+    ) {
+        this(outboxEventRepository, eventPublisher, objectMapper, batchSize, maxRetries, DispatchXMetrics.noop());
+    }
+
+    @Autowired
+    public OutboxService(
+            OutboxEventRepository outboxEventRepository,
+            EventPublisher eventPublisher,
+            ObjectMapper objectMapper,
             @Value("${dispatchx.outbox.batch-size:50}") int batchSize,
-            @Value("${dispatchx.outbox.max-retries:5}") int maxRetries
+            @Value("${dispatchx.outbox.max-retries:5}") int maxRetries,
+            DispatchXMetrics metrics
     ) {
         this.outboxEventRepository = outboxEventRepository;
         this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
         this.batchSize = batchSize;
         this.maxRetries = maxRetries;
+        this.metrics = metrics;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -71,6 +89,7 @@ public class OutboxService {
                 publishedCount++;
             }
         }
+        metrics.refreshOutboxGauges();
         return publishedCount;
     }
 
@@ -83,6 +102,7 @@ public class OutboxService {
         }
         event.setNextAttemptAt(Instant.now());
         relaySingleEvent(event);
+        metrics.refreshOutboxGauges();
         return OutboxEventResponse.from(event);
     }
 
@@ -99,6 +119,12 @@ public class OutboxService {
         if (event.getStatus() == OutboxStatus.PUBLISHED) {
             return false;
         }
+        String previousCorrelation = MDC.get(RequestCorrelationFilter.MDC_CORRELATION_ID);
+        boolean addedCorrelation = false;
+        if (previousCorrelation == null && event.getEventId() != null) {
+            MDC.put(RequestCorrelationFilter.MDC_CORRELATION_ID, "outbox-" + event.getEventId());
+            addedCorrelation = true;
+        }
         try {
             eventPublisher.publish(event);
             event.setStatus(OutboxStatus.PUBLISHED);
@@ -112,8 +138,10 @@ public class OutboxService {
             String errMsg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
             event.setLastError(errMsg.length() > 490 ? errMsg.substring(0, 490) : errMsg);
 
+            metrics.recordOutboxRetry();
             if (nextRetry >= event.getMaxRetries()) {
                 event.setStatus(OutboxStatus.DEAD_LETTER);
+                metrics.recordOutboxDeadLetter();
                 log.error("Outbox event moved to DEAD_LETTER id={} type={} retries={}",
                         event.getId(), event.getEventType(), nextRetry);
             } else {
@@ -125,6 +153,10 @@ public class OutboxService {
             }
             outboxEventRepository.save(event);
             return false;
+        } finally {
+            if (addedCorrelation) {
+                MDC.remove(RequestCorrelationFilter.MDC_CORRELATION_ID);
+            }
         }
     }
 

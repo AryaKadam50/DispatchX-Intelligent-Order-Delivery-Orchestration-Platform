@@ -1,0 +1,142 @@
+{
+  "id": null,
+  "uid": "dispatchx-app-health",
+  "title": "DispatchX — Application Health",
+  "tags": ["dispatchx", "spring-boot", "http", "jvm"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP Request Rate by Status (req/s)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (rate(http_server_requests_seconds_count{application=\"dispatchx-backend\"}[1m]))",
+          "legendFormat": "HTTP {{status}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP 5xx & 4xx Error Rate (%)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum(rate(http_server_requests_seconds_count{application=\"dispatchx-backend\",status=~\"5..\"}[1m])) / clamp_min(sum(rate(http_server_requests_seconds_count{application=\"dispatchx-backend\"}[1m])), 0.001)",
+          "legendFormat": "5xx Error %"
+        },
+        {
+          "refId": "B",
+          "expr": "100 * sum(rate(http_server_requests_seconds_count{application=\"dispatchx-backend\",status=~\"4..\"}[1m])) / clamp_min(sum(rate(http_server_requests_seconds_count{application=\"dispatchx-backend\"}[1m])), 0.001)",
+          "legendFormat": "4xx Error %"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100 } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP Latency p50 / p95 / p99 (seconds)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"dispatchx-backend\"}[1m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"dispatchx-backend\"}[1m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{application=\"dispatchx-backend\"}[1m])))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "JVM Heap & Non-Heap Memory Used",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(jvm_memory_used_bytes{application=\"dispatchx-backend\",area=\"heap\"})",
+          "legendFormat": "Heap Used"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(jvm_memory_max_bytes{application=\"dispatchx-backend\",area=\"heap\"})",
+          "legendFormat": "Heap Max"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(jvm_memory_used_bytes{application=\"dispatchx-backend\",area=\"nonheap\"})",
+          "legendFormat": "Non-Heap Used"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Garbage Collection Pause Rate & Max Duration",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (gc) (rate(jvm_gc_pause_seconds_sum{application=\"dispatchx-backend\"}[1m]))",
+          "legendFormat": "GC Pause s/s ({{gc}})"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (gc) (jvm_gc_pause_seconds_max{application=\"dispatchx-backend\"})",
+          "legendFormat": "GC Max Pause ({{gc}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "JVM Live / Peak Threads & Process CPU Usage",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "jvm_threads_live_threads{application=\"dispatchx-backend\"}",
+          "legendFormat": "Live Threads"
+        },
+        {
+          "refId": "B",
+          "expr": "jvm_threads_peak_threads{application=\"dispatchx-backend\"}",
+          "legendFormat": "Peak Threads"
+        },
+        {
+          "refId": "C",
+          "expr": "100 * process_cpu_usage{application=\"dispatchx-backend\"}",
+          "legendFormat": "Process CPU %"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "id": null,
+  "uid": "dispatchx-business-ops",
+  "title": "DispatchX — Business Operations",
+  "tags": ["dispatchx", "orders", "payments", "eta", "outbox"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Orders Placed per Minute (by Zone)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (zone) (rate(dispatchx_orders_placed_total{application=\"dispatchx-backend\"}[1m]) * 60)",
+          "legendFormat": "{{zone}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "opm" } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Payment Success vs Failure Rate (/min)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome, method) (rate(dispatchx_payments_total{application=\"dispatchx-backend\"}[1m]) * 60)",
+          "legendFormat": "{{method}} - {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Delivery Assignment & Completion Rate (/min)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (zone) (rate(dispatchx_delivery_assignments_total{application=\"dispatchx-backend\"}[1m]) * 60)",
+          "legendFormat": "Assigned ({{zone}})"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (zone) (rate(dispatchx_delivery_completed_total{application=\"dispatchx-backend\"}[1m]) * 60)",
+          "legendFormat": "Completed ({{zone}})"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "ETA Predictions by Source (ML_SERVICE vs RULE_BASED_FALLBACK)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (source, status) (dispatchx_eta_predictions_total{application=\"dispatchx-backend\"})",
+          "legendFormat": "{{source}} ({{status}})"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "ETA Absolute Prediction Error (minutes)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "dispatchx_eta_prediction_error_minutes{application=\"dispatchx-backend\",quantile=\"0.5\"}",
+          "legendFormat": "p50 Error ({{source}})"
+        },
+        {
+          "refId": "B",
+          "expr": "dispatchx_eta_prediction_error_minutes{application=\"dispatchx-backend\",quantile=\"0.95\"}",
+          "legendFormat": "p95 Error ({{source}})"
+        },
+        {
+          "refId": "C",
+          "expr": "rate(dispatchx_eta_prediction_error_minutes_sum{application=\"dispatchx-backend\"}[5m]) / clamp_min(rate(dispatchx_eta_prediction_error_minutes_count{application=\"dispatchx-backend\"}[5m]), 1)",
+          "legendFormat": "Mean Error ({{source}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "m" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Transactional Outbox Backlog & Inventory Contention Failures",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "dispatchx_outbox_pending{application=\"dispatchx-backend\"}",
+          "legendFormat": "Outbox Pending"
+        },
+        {
+          "refId": "B",
+          "expr": "dispatchx_outbox_failed{application=\"dispatchx-backend\"}",
+          "legendFormat": "Outbox Failed (Retrying)"
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (reason) (dispatchx_inventory_reservation_failures_total{application=\"dispatchx-backend\"})",
+          "legendFormat": "Stock Failure ({{reason}})"
+        }
+      ]
+    }
+  ]
+}

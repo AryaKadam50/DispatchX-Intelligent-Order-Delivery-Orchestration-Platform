@@ -44,6 +44,15 @@ spring:
     producer:
       acks: all
       retries: 3
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:not-configured}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-4o-mini}
+          temperature: 0.2
+          max-tokens: ${OPENAI_MAX_TOKENS:700}
 
 dispatchx:
   jwt:
@@ -71,18 +80,38 @@ dispatchx:
       distance: 0.50
       workload: 0.30
       eta: 0.20
+  ml:
+    enabled: ${ML_SERVICE_ENABLED:true}
+    base-url: ${ML_SERVICE_URL:http://localhost:8000}
+    connect-timeout-ms: ${ML_CONNECT_TIMEOUT_MS:1500}
+    read-timeout-ms: ${ML_READ_TIMEOUT_MS:2500}
+  ai:
+    enabled: ${AI_ASSISTANT_ENABLED:false}
+    llm-timeout-ms: ${AI_LLM_TIMEOUT_MS:12000}
+    max-prompt-length: 1200
+  observability:
+    prometheus-scrape-token: ${PROMETHEUS_SCRAPE_TOKEN:}
+    outbox-gauge-interval-ms: ${OUTBOX_GAUGE_INTERVAL_MS:10000}
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: ${MANAGEMENT_ENDPOINTS_INCLUDE:health,info,metrics}
   endpoint:
     health:
       show-details: when_authorized
   health:
     redis:
       enabled: ${REDIS_ENABLED:false}
+  metrics:
+    tags:
+      application: dispatchx-backend
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      percentiles:
+        http.server.requests: 0.5, 0.95, 0.99
 
 springdoc:
   api-docs:
@@ -91,8 +120,9 @@ springdoc:
     path: /swagger-ui.html
 
 logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:logstash}
   level:
     com.dispatchx: INFO
     org.springframework.security: WARN
-  pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"

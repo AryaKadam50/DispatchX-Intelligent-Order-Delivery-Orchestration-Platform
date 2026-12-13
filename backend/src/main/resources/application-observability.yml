@@ -1,0 +1,7 @@
+# Optional observability profile (enable via SPRING_PROFILES_ACTIVE=dev,observability)
+# Exposes /actuator/prometheus for authenticated Prometheus scraping while keeping sensitive actuator endpoints protected.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus

@@ -4,6 +4,7 @@ import com.dispatchx.cache.CatalogCacheHelper;
 import com.dispatchx.common.dto.PagedResponse;
 import com.dispatchx.common.exception.BusinessRuleException;
 import com.dispatchx.common.exception.ResourceNotFoundException;
+import com.dispatchx.common.observability.DispatchXMetrics;
 import com.dispatchx.inventory.dto.InventoryResponse;
 import com.dispatchx.inventory.dto.InventoryUpdateRequest;
 import com.dispatchx.inventory.entity.Inventory;
@@ -11,6 +12,7 @@ import com.dispatchx.inventory.repository.InventoryRepository;
 import com.dispatchx.product.entity.Product;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -31,10 +33,21 @@ public class InventoryService {
 
     private final InventoryRepository inventoryRepository;
     private final CatalogCacheHelper cacheHelper;
+    private final DispatchXMetrics metrics;
 
     public InventoryService(InventoryRepository inventoryRepository, CatalogCacheHelper cacheHelper) {
+        this(inventoryRepository, cacheHelper, DispatchXMetrics.noop());
+    }
+
+    @Autowired
+    public InventoryService(
+            InventoryRepository inventoryRepository,
+            CatalogCacheHelper cacheHelper,
+            DispatchXMetrics metrics
+    ) {
         this.inventoryRepository = inventoryRepository;
         this.cacheHelper = cacheHelper;
+        this.metrics = metrics;
     }
 
     @Transactional(readOnly = true)
@@ -76,9 +89,11 @@ public class InventoryService {
             Inventory inventory = lockInventory(item.productId());
             Product product = inventory.getProduct();
             if (!product.isActive() || !product.getStore().isActive()) {
+                metrics.recordInventoryReservationFailure("inactive_product");
                 throw new BusinessRuleException("Product '" + product.getName() + "' is no longer active");
             }
             if (inventory.getAvailableQuantity() < item.quantity()) {
+                metrics.recordInventoryReservationFailure("insufficient_stock");
                 throw new BusinessRuleException(
                         "Insufficient stock for '" + product.getName() + "': requested "
                                 + item.quantity() + ", available " + inventory.getAvailableQuantity());

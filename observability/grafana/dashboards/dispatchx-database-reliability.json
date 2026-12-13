@@ -1,0 +1,140 @@
+{
+  "id": null,
+  "uid": "dispatchx-db-reliability",
+  "title": "DispatchX — Database & Reliability",
+  "tags": ["dispatchx", "hikaricp", "postgresql", "reliability", "outbox"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HikariCP Connections (Active / Idle / Pending / Max)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "hikaricp_connections_active{application=\"dispatchx-backend\"}",
+          "legendFormat": "Active"
+        },
+        {
+          "refId": "B",
+          "expr": "hikaricp_connections_idle{application=\"dispatchx-backend\"}",
+          "legendFormat": "Idle"
+        },
+        {
+          "refId": "C",
+          "expr": "hikaricp_connections_pending{application=\"dispatchx-backend\"}",
+          "legendFormat": "Pending"
+        },
+        {
+          "refId": "D",
+          "expr": "hikaricp_connections_max{application=\"dispatchx-backend\"}",
+          "legendFormat": "Pool Max"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Connection Pool Utilization (%) & Acquire Time",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * hikaricp_connections_active{application=\"dispatchx-backend\"} / clamp_min(hikaricp_connections_max{application=\"dispatchx-backend\"}, 1)",
+          "legendFormat": "Pool Utilization %"
+        },
+        {
+          "refId": "B",
+          "expr": "hikaricp_connections_acquire_seconds_max{application=\"dispatchx-backend\"}",
+          "legendFormat": "Max Acquire Time (s)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Spring Data Repository Latency (DB Operations)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (repository) (rate(spring_data_repository_invocations_seconds_sum{application=\"dispatchx-backend\"}[1m])) / clamp_min(sum by (repository) (rate(spring_data_repository_invocations_seconds_count{application=\"dispatchx-backend\"}[1m])), 0.001)",
+          "legendFormat": "Avg Latency ({{repository}})"
+        },
+        {
+          "refId": "B",
+          "expr": "max by (repository) (spring_data_repository_invocations_seconds_max{application=\"dispatchx-backend\"})",
+          "legendFormat": "Max Latency ({{repository}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Outbox Retries & Dead Letters",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "dispatchx_outbox_retries_total{application=\"dispatchx-backend\"}",
+          "legendFormat": "Cumulative Outbox Retries"
+        },
+        {
+          "refId": "B",
+          "expr": "dispatchx_outbox_dead_letter_events_total{application=\"dispatchx-backend\"}",
+          "legendFormat": "Dead Letter Events Total"
+        },
+        {
+          "refId": "C",
+          "expr": "dispatchx_outbox_dead_letter{application=\"dispatchx-backend\"}",
+          "legendFormat": "Active Dead Letter Backlog"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Application Uptime (seconds)",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 16 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "process_uptime_seconds{application=\"dispatchx-backend\"}",
+          "legendFormat": "Uptime"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Checkout & ML Client Latency (p95)",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 16 },
+      "datasource": "Prometheus",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(dispatchx_checkout_duration_seconds_bucket{application=\"dispatchx-backend\"}[1m])))",
+          "legendFormat": "Checkout p95 ({{outcome}})"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome) (rate(dispatchx_eta_client_latency_seconds_bucket{application=\"dispatchx-backend\"}[1m])))",
+          "legendFormat": "ML ETA Client p95 ({{outcome}})"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    }
+  ]
+}

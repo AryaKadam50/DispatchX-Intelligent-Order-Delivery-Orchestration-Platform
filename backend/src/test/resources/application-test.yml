@@ -13,6 +13,9 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  ai:
+    openai:
+      api-key: test-not-configured
 
 dispatchx:
   jwt:
@@ -26,3 +29,19 @@ dispatchx:
     enabled: false
   outbox:
     relay-enabled: false
+  ml:
+    enabled: false
+  ai:
+    enabled: false
+  observability:
+    prometheus-scrape-token: test-scrape-token-999
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  prometheus:
+    metrics:
+      export:
+        enabled: true

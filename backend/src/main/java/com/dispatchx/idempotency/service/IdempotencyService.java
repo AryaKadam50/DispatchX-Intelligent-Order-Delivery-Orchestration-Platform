@@ -2,10 +2,12 @@ package com.dispatchx.idempotency.service;
 
 import com.dispatchx.common.exception.ApiException;
 import com.dispatchx.common.exception.DuplicateResourceException;
+import com.dispatchx.common.observability.DispatchXMetrics;
 import com.dispatchx.idempotency.entity.IdempotencyRecord;
 import com.dispatchx.idempotency.entity.IdempotencyStatus;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -25,10 +27,21 @@ public class IdempotencyService {
 
     private final IdempotencyStoreService storeService;
     private final ObjectMapper objectMapper;
+    private final DispatchXMetrics metrics;
 
     public IdempotencyService(IdempotencyStoreService storeService, ObjectMapper objectMapper) {
+        this(storeService, objectMapper, DispatchXMetrics.noop());
+    }
+
+    @Autowired
+    public IdempotencyService(
+            IdempotencyStoreService storeService,
+            ObjectMapper objectMapper,
+            DispatchXMetrics metrics
+    ) {
         this.storeService = storeService;
         this.objectMapper = objectMapper;
+        this.metrics = metrics;
     }
 
     public <T> IdempotentExecutionResult<T> execute(
@@ -61,6 +74,7 @@ public class IdempotencyService {
             String body = serialize(result);
             Long orderId = orderIdExtractor != null ? orderIdExtractor.apply(result) : null;
             storeService.markCompleted(customerId, endpoint, normalizedKey, HttpStatus.CREATED.value(), body, orderId);
+            metrics.recordIdempotencyOutcome("created");
             return new IdempotentExecutionResult<>(result, false);
         } catch (ApiException ex) {
             storeService.markFailed(customerId, endpoint, normalizedKey, ex.getStatus().value(), ex.getMessage());
@@ -81,16 +95,19 @@ public class IdempotencyService {
         IdempotencyRecord record = awaitCompletion(customerId, endpoint, key);
 
         if (!record.getRequestHash().equals(requestHash)) {
+            metrics.recordIdempotencyOutcome("conflict");
             throw new DuplicateResourceException(
                     "Idempotency-Key '" + key + "' was already used with a different request payload");
         }
 
         if (record.getStatus() == IdempotencyStatus.IN_PROGRESS) {
+            metrics.recordIdempotencyOutcome("in_progress_conflict");
             throw new DuplicateResourceException(
                     "Request with Idempotency-Key '" + key + "' is still in progress. Please retry.");
         }
 
         if (record.getStatus() == IdempotencyStatus.FAILED) {
+            metrics.recordIdempotencyOutcome("replayed_failed");
             HttpStatus status = record.getResponseStatus() != null
                     ? HttpStatus.valueOf(record.getResponseStatus())
                     : HttpStatus.UNPROCESSABLE_ENTITY;
@@ -99,6 +116,7 @@ public class IdempotencyService {
                     : "Previous request with this Idempotency-Key failed");
         }
 
+        metrics.recordIdempotencyOutcome("replayed");
         return deserialize(record.getResponseBody(), responseType);
     }
 

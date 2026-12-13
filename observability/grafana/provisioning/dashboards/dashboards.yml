@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: DispatchX Dashboards
+    orgId: 1
+    folder: DispatchX
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards
