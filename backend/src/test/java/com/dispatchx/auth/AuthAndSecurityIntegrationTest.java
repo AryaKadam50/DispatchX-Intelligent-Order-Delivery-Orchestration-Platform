@@ -118,12 +118,13 @@ class AuthAndSecurityIntegrationTest {
     void listsSeededActiveStoresPublicly() throws Exception {
         mockMvc.perform(get("/api/v1/stores"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(3));
+                .andExpect(jsonPath("$.data.content.length()").value(3))
+                .andExpect(jsonPath("$.data.totalElements").value(3));
 
         mockMvc.perform(get("/api/v1/stores").param("zone", "Bandra"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(1))
-                .andExpect(jsonPath("$.data[0].zone").value("Bandra"));
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.content[0].zone").value("Bandra"));
     }
 
     private String loginAndGetToken(String email, String password) throws Exception {

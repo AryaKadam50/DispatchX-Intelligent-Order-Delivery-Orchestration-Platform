@@ -2,6 +2,9 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import LoginPage from './pages/LoginPage';
 import CustomerDashboard from './pages/CustomerDashboard';
+import CartAndCheckoutPage from './pages/CartAndCheckoutPage';
+import OrderHistoryPage from './pages/OrderHistoryPage';
+import OrderDetailsPage from './pages/OrderDetailsPage';
 import AdminDashboard from './pages/AdminDashboard';
 import DeliveryDashboard from './pages/DeliveryDashboard';
 
@@ -41,6 +44,30 @@ export default function App() {
             element={
               <ProtectedRoute allowedRole="CUSTOMER">
                 <CustomerDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/customer/cart"
+            element={
+              <ProtectedRoute allowedRole="CUSTOMER">
+                <CartAndCheckoutPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/customer/orders"
+            element={
+              <ProtectedRoute allowedRole="CUSTOMER">
+                <OrderHistoryPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/customer/orders/:orderId"
+            element={
+              <ProtectedRoute allowedRole="CUSTOMER">
+                <OrderDetailsPage />
               </ProtectedRoute>
             }
           />

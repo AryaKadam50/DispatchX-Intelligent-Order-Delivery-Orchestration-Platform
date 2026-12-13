@@ -1,9 +1,12 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:dispatchx_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    url: jdbc:h2:mem:dispatchx_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
     username: sa
     password:
     driver-class-name: org.h2.Driver
+    hikari:
+      maximum-pool-size: 15
+      connection-timeout: 30000
   jpa:
     hibernate:
       ddl-auto: validate
@@ -15,3 +18,11 @@ dispatchx:
   jwt:
     secret: dispatchx-test-secret-key-must-be-at-least-256-bits-long-2026
     expiration-ms: 3600000
+  kafka:
+    enabled: false
+  redis:
+    enabled: false
+  rate-limit:
+    enabled: false
+  outbox:
+    relay-enabled: false

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import apiClient from '../api/client';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
@@ -6,32 +7,158 @@ import { useAuth } from '../context/AuthContext';
 export default function CustomerDashboard() {
   const { user } = useAuth();
   const [stores, setStores] = useState([]);
-  const [error, setError] = useState('');
+  const [selectedStore, setSelectedStore] = useState(null);
+  const [zoneFilter, setZoneFilter] = useState('');
+  const [products, setProducts] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [cart, setCart] = useState(null);
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const [addingId, setAddingId] = useState(null);
+
+  const loadStores = async (zone = '') => {
+    try {
+      const res = await apiClient.get('/stores', { params: zone ? { zone } : {} });
+      const list = res.data.data?.content || [];
+      setStores(list);
+      if (list.length > 0 && (!selectedStore || !list.some((s) => s.id === selectedStore.id))) {
+        setSelectedStore(list[0]);
+      } else if (list.length === 0) {
+        setSelectedStore(null);
+        setProducts([]);
+      }
+    } catch {
+      setFeedback({ type: 'error', text: 'Unable to load dark stores.' });
+    }
+  };
+
+  const loadCart = async () => {
+    try {
+      const res = await apiClient.get('/cart');
+      setCart(res.data.data);
+    } catch {
+      // Ignore transient cart fetch error
+    }
+  };
+
+  const loadProducts = async (storeId, q = '', category = '') => {
+    if (!storeId) return;
+    try {
+      const res = await apiClient.get(`/stores/${storeId}/products`, {
+        params: {
+          ...(q ? { q } : {}),
+          ...(category ? { category } : {}),
+          size: 30
+        }
+      });
+      setProducts(res.data.data?.content || []);
+    } catch {
+      setFeedback({ type: 'error', text: 'Unable to load products for selected store.' });
+    }
+  };
 
   useEffect(() => {
-    apiClient
-      .get('/stores')
-      .then((res) => setStores(res.data.data || []))
-      .catch(() => setError('Unable to load dark stores right now.'));
+    loadStores(zoneFilter);
+    loadCart();
   }, []);
+
+  useEffect(() => {
+    if (selectedStore) {
+      loadProducts(selectedStore.id, searchQuery, categoryFilter);
+    }
+  }, [selectedStore, searchQuery, categoryFilter]);
+
+  const handleAddToCart = async (productId) => {
+    setFeedback({ type: '', text: '' });
+    setAddingId(productId);
+    try {
+      const res = await apiClient.post('/cart/items', { productId, quantity: 1 });
+      setCart(res.data.data);
+      setFeedback({ type: 'success', text: 'Added item to cart.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err.response?.data?.message || 'Could not add item to cart.'
+      });
+    } finally {
+      setAddingId(null);
+    }
+  };
+
+  const handleClearAndSwitch = async () => {
+    await apiClient.delete('/cart');
+    await loadCart();
+    setFeedback({ type: 'success', text: 'Cart cleared. You can now add items from any store.' });
+  };
+
+  const categories = [...new Set(products.map((p) => p.category))];
 
   return (
     <div className="app-shell">
       <Navbar />
       <main className="container">
         <div className="page-header">
-          <h1>Customer Storefront</h1>
-          <p>
-            Signed in as <strong>{user?.email}</strong> (Zone: {user?.zone || 'Mumbai'}).
-            Product catalog, cart, and order tracking arrive in Phase 2 &amp; 5.
-          </p>
+          <div>
+            <h1>Storefront &amp; Quick Catalog</h1>
+            <p>
+              Welcome, <strong>{user?.fullName}</strong> &bull; Select a dark store to browse live inventory.
+            </p>
+          </div>
+          <Link to="/customer/cart" className="btn btn-primary">
+            View Cart ({cart?.totalItems || 0}) &bull; ₹{Number(cart?.totalAmount || 0).toFixed(2)}
+          </Link>
         </div>
 
-        {error && <div className="alert-error">{error}</div>}
+        {feedback.text && (
+          <div className={feedback.type === 'error' ? 'alert-error' : 'alert-success'}>
+            {feedback.text}
+            {feedback.text.includes('another store') && (
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                style={{ marginLeft: '0.75rem' }}
+                onClick={handleClearAndSwitch}
+              >
+                Clear Existing Cart
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="toolbar">
+          <input
+            className="input"
+            placeholder="Filter stores by zone (e.g. Bandra)"
+            value={zoneFilter}
+            onChange={(e) => setZoneFilter(e.target.value)}
+          />
+          <button type="button" className="btn btn-secondary" onClick={() => loadStores(zoneFilter)}>
+            Apply Zone
+          </button>
+          {zoneFilter && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setZoneFilter('');
+                loadStores('');
+              }}
+            >
+              Reset
+            </button>
+          )}
+        </div>
 
         <div className="grid-cards">
           {stores.map((store) => (
-            <div className="card" key={store.id}>
+            <div
+              key={store.id}
+              className={`card card-interactive ${selectedStore?.id === store.id ? 'card-selected' : ''}`}
+              onClick={() => {
+                setSelectedStore(store);
+                setCategoryFilter('');
+              }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className="status-badge status-green">{store.zone}</span>
                 <span className="mono" style={{ fontSize: '0.78rem', color: '#64748b' }}>
@@ -39,12 +166,88 @@ export default function CustomerDashboard() {
                 </span>
               </div>
               <h3 style={{ marginTop: '0.75rem', fontSize: '1.05rem' }}>{store.name}</h3>
-              <p style={{ color: '#475569', fontSize: '0.875rem', marginTop: '0.35rem' }}>
+              <p style={{ color: '#475569', fontSize: '0.85rem', marginTop: '0.35rem' }}>
                 {store.address}
               </p>
             </div>
           ))}
         </div>
+
+        {selectedStore && (
+          <section className="card">
+            <div className="page-header" style={{ marginBottom: '1rem' }}>
+              <div>
+                <h2 style={{ fontSize: '1.2rem' }}>{selectedStore.name} — Products</h2>
+                <p style={{ fontSize: '0.85rem' }}>Live inventory from PostgreSQL</p>
+              </div>
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <input
+                  className="input"
+                  placeholder="Search products..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                <select
+                  className="select"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                >
+                  <option value="">All Categories</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {products.length === 0 ? (
+              <p style={{ color: '#64748b' }}>No active products match your filter in this store.</p>
+            ) : (
+              <div className="grid-cards" style={{ marginBottom: 0 }}>
+                {products.map((product) => (
+                  <div className="card" key={product.id} style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span className="status-badge status-indigo">{product.category}</span>
+                        <span
+                          className={`status-badge ${product.inStock ? 'status-green' : 'status-red'}`}
+                        >
+                          {product.inStock ? `${product.availableQuantity} in stock` : 'Out of stock'}
+                        </span>
+                      </div>
+                      <h3 style={{ marginTop: '0.75rem', fontSize: '1rem' }}>{product.name}</h3>
+                      <p style={{ color: '#64748b', fontSize: '0.82rem', marginTop: '0.25rem' }}>
+                        {product.description || product.sku}
+                      </p>
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginTop: '1rem',
+                        paddingTop: '0.75rem',
+                        borderTop: '1px solid #e2e8f0'
+                      }}
+                    >
+                      <strong style={{ fontSize: '1.1rem' }}>₹{Number(product.price).toFixed(2)}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={!product.inStock || addingId === product.id}
+                        onClick={() => handleAddToCart(product.id)}
+                      >
+                        {addingId === product.id ? 'Adding...' : 'Add to Cart'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </main>
     </div>
   );
