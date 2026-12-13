@@ -69,15 +69,17 @@ export default function LoginPage() {
           </p>
         </div>
         <div className="mono" style={{ fontSize: '0.8rem', color: '#94a3b8' }}>
-          Phase 1 Foundation &bull; Java 21 + Spring Boot 3 + PostgreSQL + React
+          Java 21 &bull; Spring Boot 3 &bull; PostgreSQL 17 &bull; FastAPI ML &bull; Spring AI
         </div>
       </section>
 
       <section className="auth-panel">
         <div className="auth-card">
-          <div className="tabs">
+          <div className="tabs" role="tablist" aria-label="Authentication mode">
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === 'login'}
               className={`tab-btn ${mode === 'login' ? 'active' : ''}`}
               onClick={() => {
                 setMode('login');
@@ -88,6 +90,8 @@ export default function LoginPage() {
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={mode === 'register'}
               className={`tab-btn ${mode === 'register' ? 'active' : ''}`}
               onClick={() => {
                 setMode('register');
@@ -98,7 +102,11 @@ export default function LoginPage() {
             </button>
           </div>
 
-          {error && <div className="alert-error">{error}</div>}
+          {error && (
+            <div className="alert-error" role="alert">
+              {error}
+            </div>
+          )}
 
           <form onSubmit={handleSubmit}>
             {mode === 'register' && (

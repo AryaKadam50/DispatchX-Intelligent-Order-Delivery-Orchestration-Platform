@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import apiClient from '../api/client';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Navbar from '../components/Navbar';
 import { statusBadgeClass } from './OrderHistoryPage';
 
@@ -23,6 +24,7 @@ export default function OrderDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   const loadOrder = async () => {
     setError('');
@@ -48,6 +50,7 @@ export default function OrderDetailsPage() {
         params: { reason: 'Cancelled from customer dashboard' }
       });
       setOrder(res.data.data);
+      setConfirmCancelOpen(false);
     } catch (err) {
       setError(err.response?.data?.message || 'Order cannot be cancelled in its current state.');
     } finally {
@@ -57,6 +60,7 @@ export default function OrderDetailsPage() {
 
   const currentIdx = order ? LIFECYCLE_STEPS.indexOf(order.status) : -1;
   const canCancel = order?.allowedNextStatuses?.includes('CANCELLED');
+  const isTerminalFailure = ['CANCELLED', 'PAYMENT_FAILED', 'DELIVERY_FAILED'].includes(order?.status);
 
   return (
     <div className="app-shell">
@@ -65,7 +69,7 @@ export default function OrderDetailsPage() {
         <div className="page-header">
           <div>
             <h1>{order ? `Order ${order.orderNumber}` : 'Order Details'}</h1>
-            <p>Live fulfillment status, payment confirmation, and itemized receipt.</p>
+            <p>Live fulfillment status, payment confirmation, ETA source, and itemized receipt.</p>
           </div>
           <div style={{ display: 'flex', gap: '0.6rem' }}>
             <button type="button" className="btn btn-secondary" onClick={loadOrder}>
@@ -77,29 +81,36 @@ export default function OrderDetailsPage() {
           </div>
         </div>
 
-        {error && <div className="alert-error">{error}</div>}
+        {error && (
+          <div className="alert-error" role="alert">
+            {error}
+          </div>
+        )}
 
         {justConfirmed && order?.status === 'PAYMENT_CONFIRMED' && (
-          <div className="alert-success">
+          <div className="alert-success" role="status">
             Order <strong>{order.orderNumber}</strong> confirmed! Inventory has been reserved and payment{' '}
             <span className="mono">{order.payment?.paymentReference}</span> succeeded.
           </div>
         )}
 
         {justConfirmed && order?.status === 'PAYMENT_FAILED' && (
-          <div className="alert-error">
+          <div className="alert-error" role="alert">
             Payment failed for <strong>{order.orderNumber}</strong> ({order.failureReason}). All reserved
             inventory has been automatically restored.
           </div>
         )}
 
         {loading ? (
-          <div className="card">Loading order...</div>
+          <div className="loading-state" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>Loading order details...</span>
+          </div>
         ) : (
           order && (
             <>
               <section className="card" style={{ marginBottom: '1.25rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div className="section-header-inline">
                   <div>
                     <span className="stat-label">Current Order Status</span>
                     <div style={{ marginTop: '0.35rem' }}>
@@ -111,32 +122,33 @@ export default function OrderDetailsPage() {
                       type="button"
                       className="btn btn-danger"
                       disabled={cancelling}
-                      onClick={handleCancel}
+                      onClick={() => setConfirmCancelOpen(true)}
                     >
-                      {cancelling ? 'Cancelling...' : 'Cancel Order & Restore Stock'}
+                      Cancel Order &amp; Restore Stock
                     </button>
                   )}
                 </div>
 
-                <div className="stepper">
-                  {LIFECYCLE_STEPS.map((step, idx) => {
-                    const cls =
-                      currentIdx >= 0 && idx < currentIdx
-                        ? 'done'
-                        : idx === currentIdx
-                        ? 'current'
-                        : '';
-                    return (
-                      <span key={step} className={`step-item ${cls}`}>
-                        {step.replaceAll('_', ' ')}
-                      </span>
-                    );
-                  })}
-                </div>
-
-                {order.failureReason && (
-                  <p style={{ color: '#991b1b', fontSize: '0.86rem' }}>
-                    Note: {order.failureReason}
+                {!isTerminalFailure ? (
+                  <div className="stepper" aria-label="Order fulfillment stages">
+                    {LIFECYCLE_STEPS.map((step, idx) => {
+                      const cls =
+                        currentIdx >= 0 && idx < currentIdx
+                          ? 'done'
+                          : idx === currentIdx
+                          ? 'current'
+                          : '';
+                      return (
+                        <span key={step} className={`step-item ${cls}`}>
+                          {step.replaceAll('_', ' ')}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p style={{ color: '#991b1b', fontSize: '0.88rem', marginTop: '0.5rem' }}>
+                    Terminal state reached: <strong>{order.status}</strong>.
+                    {order.failureReason ? ` Reason: ${order.failureReason}` : ''}
                   </p>
                 )}
               </section>
@@ -174,7 +186,7 @@ export default function OrderDetailsPage() {
 
                 <section className="card">
                   <h2 style={{ fontSize: '1.05rem', marginBottom: '0.85rem' }}>Delivery &amp; Payment</h2>
-                  <div style={{ display: 'grid', gap: '0.55rem', fontSize: '0.88rem' }}>
+                  <div style={{ display: 'grid', gap: '0.65rem', fontSize: '0.88rem' }}>
                     <div>
                       <span className="stat-label">Store</span>
                       <div>{order.storeName} ({order.storeZone})</div>
@@ -182,6 +194,45 @@ export default function OrderDetailsPage() {
                     <div>
                       <span className="stat-label">Delivery Address</span>
                       <div>{order.deliveryAddress} ({order.deliveryZone})</div>
+                    </div>
+                    <div>
+                      <span className="stat-label">Delivery ETA</span>
+                      {order.etaPrediction ? (
+                        <div style={{ marginTop: '0.2rem', display: 'grid', gap: '0.25rem' }}>
+                          <div>
+                            <strong>Predicted: {order.etaPrediction.predictedDurationMinutes} min</strong>{' '}
+                            <span
+                              className={`status-badge ${
+                                order.etaPrediction.predictionSource === 'ML_SERVICE'
+                                  ? 'status-indigo'
+                                  : 'status-amber'
+                              }`}
+                            >
+                              {order.etaPrediction.predictionSource === 'ML_SERVICE'
+                                ? `ML Model (${order.etaPrediction.modelVersion})`
+                                : `Rule Fallback (${order.etaPrediction.modelVersion})`}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.82rem', color: '#475569' }}>
+                            Est. Arrival: {new Date(order.etaPrediction.estimatedArrivalAt).toLocaleTimeString()}
+                            {order.etaPrediction.overdue && (
+                              <span className="status-badge status-red" style={{ marginLeft: '0.5rem' }}>
+                                OVERDUE
+                              </span>
+                            )}
+                          </div>
+                          {order.etaPrediction.actualDurationMinutes != null && (
+                            <div style={{ fontSize: '0.82rem', color: '#065f46' }}>
+                              <strong>Actual Delivery Time: {order.etaPrediction.actualDurationMinutes} min</strong>{' '}
+                              (Abs Error: {order.etaPrediction.absoluteErrorMinutes} min)
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div style={{ color: '#64748b', fontSize: '0.84rem' }}>
+                          Pending rider assignment
+                        </div>
+                      )}
                     </div>
                     <div>
                       <span className="stat-label">Payment</span>
@@ -214,6 +265,16 @@ export default function OrderDetailsPage() {
           )
         )}
       </main>
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        title="Cancel This Order?"
+        message="Reserved inventory will be restored immediately and this order will move permanently to CANCELLED."
+        confirmLabel="Cancel Order"
+        busy={cancelling}
+        onConfirm={handleCancel}
+        onCancel={() => setConfirmCancelOpen(false)}
+      />
     </div>
   );
 }

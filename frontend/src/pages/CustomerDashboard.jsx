@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import apiClient from '../api/client';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
 
@@ -13,10 +14,14 @@ export default function CustomerDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [cart, setCart] = useState(null);
+  const [loadingStores, setLoadingStores] = useState(true);
+  const [loadingProducts, setLoadingProducts] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
   const [addingId, setAddingId] = useState(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const loadStores = async (zone = '') => {
+    setLoadingStores(true);
     try {
       const res = await apiClient.get('/stores', { params: zone ? { zone } : {} });
       const list = res.data.data?.content || [];
@@ -29,6 +34,8 @@ export default function CustomerDashboard() {
       }
     } catch {
       setFeedback({ type: 'error', text: 'Unable to load dark stores.' });
+    } finally {
+      setLoadingStores(false);
     }
   };
 
@@ -37,12 +44,13 @@ export default function CustomerDashboard() {
       const res = await apiClient.get('/cart');
       setCart(res.data.data);
     } catch {
-      // Ignore transient cart fetch error
+      // Transient cart fetch error leaves previous state intact
     }
   };
 
   const loadProducts = async (storeId, q = '', category = '') => {
     if (!storeId) return;
+    setLoadingProducts(true);
     try {
       const res = await apiClient.get(`/stores/${storeId}/products`, {
         params: {
@@ -54,11 +62,13 @@ export default function CustomerDashboard() {
       setProducts(res.data.data?.content || []);
     } catch {
       setFeedback({ type: 'error', text: 'Unable to load products for selected store.' });
+    } finally {
+      setLoadingProducts(false);
     }
   };
 
   useEffect(() => {
-    loadStores(zoneFilter);
+    loadStores('');
     loadCart();
   }, []);
 
@@ -88,6 +98,7 @@ export default function CustomerDashboard() {
   const handleClearAndSwitch = async () => {
     await apiClient.delete('/cart');
     await loadCart();
+    setConfirmClearOpen(false);
     setFeedback({ type: 'success', text: 'Cart cleared. You can now add items from any store.' });
   };
 
@@ -110,14 +121,14 @@ export default function CustomerDashboard() {
         </div>
 
         {feedback.text && (
-          <div className={feedback.type === 'error' ? 'alert-error' : 'alert-success'}>
+          <div className={feedback.type === 'error' ? 'alert-error' : 'alert-success'} role="status">
             {feedback.text}
             {feedback.text.includes('another store') && (
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
                 style={{ marginLeft: '0.75rem' }}
-                onClick={handleClearAndSwitch}
+                onClick={() => setConfirmClearOpen(true)}
               >
                 Clear Existing Cart
               </button>
@@ -127,10 +138,14 @@ export default function CustomerDashboard() {
 
         <div className="toolbar">
           <input
+            aria-label="Filter stores by zone"
             className="input"
             placeholder="Filter stores by zone (e.g. Bandra)"
             value={zoneFilter}
             onChange={(e) => setZoneFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') loadStores(zoneFilter);
+            }}
           />
           <button type="button" className="btn btn-secondary" onClick={() => loadStores(zoneFilter)}>
             Apply Zone
@@ -149,29 +164,54 @@ export default function CustomerDashboard() {
           )}
         </div>
 
-        <div className="grid-cards">
-          {stores.map((store) => (
-            <div
-              key={store.id}
-              className={`card card-interactive ${selectedStore?.id === store.id ? 'card-selected' : ''}`}
-              onClick={() => {
-                setSelectedStore(store);
-                setCategoryFilter('');
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span className="status-badge status-green">{store.zone}</span>
-                <span className="mono" style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  ~{store.avgPrepTimeMinutes}m prep
-                </span>
-              </div>
-              <h3 style={{ marginTop: '0.75rem', fontSize: '1.05rem' }}>{store.name}</h3>
-              <p style={{ color: '#475569', fontSize: '0.85rem', marginTop: '0.35rem' }}>
-                {store.address}
-              </p>
-            </div>
-          ))}
-        </div>
+        {loadingStores ? (
+          <div className="loading-state" role="status" style={{ marginBottom: '1.25rem' }}>
+            <span className="spinner" aria-hidden="true" />
+            <span>Loading active dark stores...</span>
+          </div>
+        ) : stores.length === 0 ? (
+          <div className="empty-state" style={{ marginBottom: '1.25rem' }}>
+            <h3>No dark stores found</h3>
+            <p>Try resetting your zone filter to view all active hubs.</p>
+          </div>
+        ) : (
+          <div className="grid-cards" role="list" aria-label="Dark stores">
+            {stores.map((store) => {
+              const isSelected = selectedStore?.id === store.id;
+              return (
+                <div
+                  key={store.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  className={`card card-interactive ${isSelected ? 'card-selected' : ''}`}
+                  onClick={() => {
+                    setSelectedStore(store);
+                    setCategoryFilter('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedStore(store);
+                      setCategoryFilter('');
+                    }
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="status-badge status-green">{store.zone}</span>
+                    <span className="mono" style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                      ~{store.avgPrepTimeMinutes}m prep
+                    </span>
+                  </div>
+                  <h3 style={{ marginTop: '0.75rem', fontSize: '1.05rem' }}>{store.name}</h3>
+                  <p style={{ color: '#475569', fontSize: '0.85rem', marginTop: '0.35rem' }}>
+                    {store.address}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {selectedStore && (
           <section className="card">
@@ -182,12 +222,14 @@ export default function CustomerDashboard() {
               </div>
               <div className="toolbar" style={{ marginBottom: 0 }}>
                 <input
+                  aria-label="Search products"
                   className="input"
                   placeholder="Search products..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
                 <select
+                  aria-label="Filter by product category"
                   className="select"
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
@@ -202,18 +244,28 @@ export default function CustomerDashboard() {
               </div>
             </div>
 
-            {products.length === 0 ? (
-              <p style={{ color: '#64748b' }}>No active products match your filter in this store.</p>
+            {loadingProducts ? (
+              <div className="loading-state" role="status">
+                <span className="spinner" aria-hidden="true" />
+                <span>Loading store catalog...</span>
+              </div>
+            ) : products.length === 0 ? (
+              <div className="empty-state">
+                <h3>No matching products</h3>
+                <p>No active products match your search or category filter in this store.</p>
+              </div>
             ) : (
               <div className="grid-cards" style={{ marginBottom: 0 }}>
                 {products.map((product) => (
-                  <div className="card" key={product.id} style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  <div
+                    className="card"
+                    key={product.id}
+                    style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
+                  >
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span className="status-badge status-indigo">{product.category}</span>
-                        <span
-                          className={`status-badge ${product.inStock ? 'status-green' : 'status-red'}`}
-                        >
+                        <span className={`status-badge ${product.inStock ? 'status-green' : 'status-red'}`}>
                           {product.inStock ? `${product.availableQuantity} in stock` : 'Out of stock'}
                         </span>
                       </div>
@@ -249,6 +301,15 @@ export default function CustomerDashboard() {
           </section>
         )}
       </main>
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Clear Existing Cart?"
+        message="Each order maps to a single dark store. Clearing your cart removes your current items so you can shop from another store."
+        confirmLabel="Clear Cart"
+        onConfirm={handleClearAndSwitch}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
     </div>
   );
 }

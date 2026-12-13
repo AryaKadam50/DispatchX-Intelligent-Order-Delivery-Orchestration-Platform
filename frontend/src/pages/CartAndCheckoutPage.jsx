@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Navbar from '../components/Navbar';
 import { useAuth } from '../context/AuthContext';
 
@@ -11,6 +12,7 @@ export default function CartAndCheckoutPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const [deliveryAddress, setDeliveryAddress] = useState('14 Pali Hill Road, Bandra West, Mumbai');
   const [deliveryZone, setDeliveryZone] = useState(user?.zone || 'Bandra');
@@ -19,6 +21,7 @@ export default function CartAndCheckoutPage() {
 
   const fetchCart = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await apiClient.get('/cart');
       setCart(res.data.data);
@@ -53,7 +56,13 @@ export default function CartAndCheckoutPage() {
     }
   };
 
-  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+  const handleClearCart = async () => {
+    await apiClient.delete('/cart');
+    setConfirmClearOpen(false);
+    fetchCart();
+  };
+
+  const [idempotencyKey] = useState(() =>
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
       : `dx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -94,22 +103,29 @@ export default function CartAndCheckoutPage() {
         <div className="page-header">
           <div>
             <h1>Cart &amp; Checkout</h1>
-            <p>All totals are computed and validated server-side before reserving inventory.</p>
+            <p>All prices and stock checks are enforced server-side with transactional reservation.</p>
           </div>
           <Link to="/customer" className="btn btn-secondary">
             &larr; Continue Shopping
           </Link>
         </div>
 
-        {error && <div className="alert-error">{error}</div>}
+        {error && (
+          <div className="alert-error" role="alert">
+            {error}
+          </div>
+        )}
 
         {loading ? (
-          <div className="card">Loading cart...</div>
+          <div className="loading-state" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>Loading your cart...</span>
+          </div>
         ) : !cart || cart.items.length === 0 ? (
-          <div className="card">
+          <div className="empty-state">
             <h3>Your cart is empty</h3>
-            <p style={{ color: '#64748b', margin: '0.5rem 0 1rem' }}>
-              Browse dark stores to add fresh groceries and essentials.
+            <p style={{ margin: '0.4rem 0 1rem' }}>
+              Browse active dark stores to add groceries and essentials.
             </p>
             <Link to="/customer" className="btn btn-primary">
               Browse Stores
@@ -118,7 +134,7 @@ export default function CartAndCheckoutPage() {
         ) : (
           <div className="split-layout">
             <section className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <div className="section-header-inline">
                 <div>
                   <h2 style={{ fontSize: '1.1rem' }}>Items from {cart.storeName}</h2>
                   <span className="status-badge status-green" style={{ marginTop: '0.25rem' }}>
@@ -128,17 +144,14 @@ export default function CartAndCheckoutPage() {
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  onClick={async () => {
-                    await apiClient.delete('/cart');
-                    fetchCart();
-                  }}
+                  onClick={() => setConfirmClearOpen(true)}
                 >
                   Clear Cart
                 </button>
               </div>
 
               {cart.validationIssues?.length > 0 && (
-                <div className="alert-error">
+                <div className="alert-error" role="alert">
                   {cart.validationIssues.map((issue, idx) => (
                     <div key={idx}>{issue}</div>
                   ))}
@@ -153,7 +166,7 @@ export default function CartAndCheckoutPage() {
                       <th>Unit Price</th>
                       <th>Quantity</th>
                       <th>Line Total</th>
-                      <th></th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -170,6 +183,7 @@ export default function CartAndCheckoutPage() {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                             <button
                               type="button"
+                              aria-label={`Decrease quantity for ${item.productName}`}
                               className="btn btn-sm btn-secondary"
                               onClick={() => updateQty(item.productId, item.quantity - 1)}
                             >
@@ -178,6 +192,7 @@ export default function CartAndCheckoutPage() {
                             <span className="mono">{item.quantity}</span>
                             <button
                               type="button"
+                              aria-label={`Increase quantity for ${item.productName}`}
                               className="btn btn-sm btn-secondary"
                               disabled={item.quantity >= item.availableQuantity}
                               onClick={() => updateQty(item.productId, item.quantity + 1)}
@@ -230,6 +245,21 @@ export default function CartAndCheckoutPage() {
                   <span>Total</span>
                   <span>₹{Number(cart.totalAmount).toFixed(2)}</span>
                 </div>
+              </div>
+
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: '8px',
+                  padding: '0.55rem 0.75rem',
+                  fontSize: '0.76rem',
+                  color: 'var(--text-secondary)',
+                  marginBottom: '1rem'
+                }}
+              >
+                Idempotency protection active:{' '}
+                <span className="mono">{idempotencyKey.slice(0, 12)}...</span>
               </div>
 
               <form onSubmit={handleCheckout}>
@@ -290,6 +320,15 @@ export default function CartAndCheckoutPage() {
           </div>
         )}
       </main>
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Clear Entire Cart?"
+        message="All items currently in your cart will be removed."
+        confirmLabel="Clear Cart"
+        onConfirm={handleClearCart}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
     </div>
   );
 }

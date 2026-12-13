@@ -1,129 +1,170 @@
 # DispatchX — Intelligent Order & Delivery Orchestration Platform
 
-DispatchX is a production-inspired quick-commerce order and delivery orchestration platform built with **Java 21**, **Spring Boot 3**, **PostgreSQL**, **React + Vite**, **Apache Kafka** (Transactional Outbox), **Redis**, **Python/FastAPI + Scikit-learn**, and **Spring AI**.
-
-Designed specifically to run smoothly on an **8 GB RAM MacBook Air** via a lightweight development profile (`dev`) that requires **zero external message brokers, caches, or local LLMs**, while supporting full distributed infrastructure (`Kafka`, `Redis`, `Prometheus`, `Grafana`, `Kubernetes`) via optional modules and Docker Compose profiles.
+> **An end-to-end quick-commerce order and delivery orchestration platform built with Java 21, Spring Boot 3.4.5, PostgreSQL 17, React/Vite, Python FastAPI + Scikit-learn, and Spring AI — engineered for transactional correctness under concurrency, event-driven dispatch reliability, and observable full-stack delivery.**
 
 ---
 
-## Architecture Overview
+## Problem Statement
 
-DispatchX is structured as a **modular monolith** with strict module boundaries (`auth`, `user`, `customer`, `store`, `product`, `inventory`, `cart`, `order`, `payment`, `idempotency`, `delivery`, `outbox`, `cache`, `analytics`, `ai`), DTO isolation, Flyway schema versioning, and centralized error handling.
+Modern quick-commerce fulfillment networks must coordinate inventory, payments, dispatch, and live ETA forecasting inside tight sub-20-minute delivery windows:
+1. Prevent **SKU overselling** and **lock deadlocks** when concurrent shoppers check out overlapping baskets from shared dark-store inventory.
+2. Guarantee **idempotent checkout** so client retries and duplicate requests never reserve stock or charge twice.
+3. Dispatch optimal available **delivery partners** dynamically without exceeding active rider capacity.
+4. Provide operational visibility and graceful resilience across downstream caches, message brokers, ML inference endpoints, and external LLM providers.
 
+**DispatchX** implements this complete dark-store lifecycle using a clean **Spring Boot modular monolith** paired with a **FastAPI ML prediction service**, a **code-split React operations dashboard**, optional **Redis** and **Apache Kafka**, **Prometheus + Grafana** telemetry, **Docker Compose**, **Kubernetes** manifests, **k6** load tests, and **GitHub Actions CI/CD**.
+
+---
+
+## Product Screenshots
+
+| Customer Storefront & Live Stock | Order Lifecycle & ML ETA Details |
+|---|---|
+| ![Customer Storefront](docs/screenshots/02-customer-storefront.png) | ![Order Details and ETA](docs/screenshots/03-order-details-eta.png) |
+
+| Admin ETA Accuracy Analytics | Admin AI Operations Copilot |
+|---|---|
+| ![Admin ETA Analytics](docs/screenshots/04-admin-eta-analytics.png) | ![Admin AI Copilot](docs/screenshots/05-admin-ai-copilot.png) |
+
+| Delivery Partner Console (Workload & Weighted Assignment) | Authentication & Role Access |
+|---|---|
+| ![Delivery Partner Console](docs/screenshots/06-delivery-partner-console.png) | ![Login Screen](docs/screenshots/01-login.png) |
+
+---
+
+## High-Level Architecture
+
+```mermaid
+flowchart LR
+    WEB["React 18 + Vite SPA (Code-Split Chunks)"] -->|"/api/** & SSE"| NGINX["Nginx 1.27 (Port 80)"]
+    NGINX --> API["Spring Boot 3.4.5 Modular Monolith (Port 8080)"]
+
+    subgraph Core["Modular Monolith (Java 21)"]
+        A["auth / user (JWT + BCrypt RBAC)"]
+        B["store / product / inventory (SELECT FOR UPDATE + @Version)"]
+        C["cart / order / payment / idempotency (SHA-256 lock)"]
+        D["delivery (Haversine + weighted partner score)"]
+        E["eta (FastAPI client + Rule-Based Fallback)"]
+        F["ai (Spring AI 1.0.0 + 11 read-only @Tool methods)"]
+        G["outbox (Transactional Outbox + Relay + DLT)"]
+    end
+
+    API --> Core
+    Core -->|"Flyway V1-V6"| PG[("PostgreSQL 17")]
+    E -->|"POST /predict-eta"| ML["FastAPI + RandomForest (Port 8000)"]
+    F -->|"ChatClient"| LLM["OpenAI API | Deterministic Tool Mode"]
+    Core -.->|"Optional Modules"| OPT["Redis 7 | Apache Kafka | Prometheus + Grafana"]
 ```
-[ React + Vite Dashboard ]
-           │  HTTPS / REST + JWT + Idempotency-Key + RateLimitFilter
-           ▼
-[ Spring Boot 3.4.5 Modular Monolith ]
-   ├── Auth & RBAC (JWT + BCrypt)
-   ├── Stores, Catalog & Atomic Inventory ◄──► [ Optional Redis Cache (Catalog & Rate Limit) ]
-   ├── Shopping Cart & Idempotent Checkout
-   ├── Simulated Payment Gateway & Stock Restoration
-   ├── Weighted Delivery Assignment (Haversine + Pessimistic Capacity Lock)
-   └── Transactional Outbox Relay
-          ├── (KAFKA_ENABLED=false) ──► [ InProcessEventPublisher ] ──► [ Idempotent DomainEventConsumer ]
-          └── (KAFKA_ENABLED=true)  ──► [ Apache Kafka + .DLT ]     ──► [ KafkaOrderEventListener ]
-           │
-           ▼
-[ PostgreSQL 17 (Flyway V1–V4, Pessimistic & Optimistic Locks, Outbox, Idempotency) ]
+
+Detailed diagrams in [`docs/architecture/`](docs/architecture/high-level-architecture.md):
+- [High-Level System Architecture](docs/architecture/high-level-architecture.md)
+- [Order Lifecycle Sequence](docs/architecture/order-lifecycle-sequence.md)
+- [Idempotency & Inventory Concurrency](docs/architecture/idempotency-and-concurrency.md)
+- [ETA Prediction Flow](docs/architecture/eta-prediction-flow.md)
+- [AI Operations Assistant Boundaries](docs/architecture/ai-operations-assistant.md)
+
+---
+
+## Core Engineering Highlights
+
+- **Deadlock-Free Inventory Locking:** Checkouts sort basket `productId` values ascending before issuing `SELECT ... FOR UPDATE` row locks, reinforced by optimistic `@Version` columns and PostgreSQL `CHECK (available_quantity >= 0)` constraints. Failed payments cleanly release reserved stock within the transaction.
+- **Database-Enforced Idempotency:** Checkouts accepting `Idempotency-Key` compute a SHA-256 request payload digest inside a `REQUIRES_NEW` unique-constraint record (`uq_idempotency_customer_endpoint_key`): identical retries replay the original response (`200`), mismatched payloads return `409 Conflict`, and concurrent duplicates serialize safely.
+- **Weighted Delivery Partner Assignment:** Excludes `OFFLINE`, `BUSY`, and full-capacity riders, locks eligible candidates, calculates Haversine distance (`partner -> store` + `store -> customer`), and scores by `0.50 * distance + 0.30 * workload + 0.20 * historicalAvg` with full selection explanations saved per delivery.
+- **Transactional Outbox & Event Streaming:** Order, inventory, payment, and delivery events commit atomically alongside domain rows and relay via exponential retry / `DEAD_LETTER` to either in-process handlers (`DEV` mode) or Apache Kafka + `.DLT` (`KAFKA_ENABLED=true`) with deduplicated consumer processing.
+- **ML Delivery ETA Prediction:** Offline-trained Scikit-learn `RandomForestRegressor` (`eta-rf-v1.0.0`) served via FastAPI (`POST /predict-eta`) with `1500ms`/`2500ms` HTTP timeouts, response validation, deterministic rule-based fallback (`RULE_BASED_FALLBACK`), and actual-vs-predicted MAE analytics upon delivery completion.
+- **Read-Only AI Operations Assistant:** Admin-only (`ROLE_ADMIN` on JSON & SSE) assistant powered by Spring AI with **11 `@Transactional(readOnly = true)` `@Tool` methods**, per-admin conversation ownership enforcement, regex parameter sanitization, prompt guard, and deterministic tool-backed demo mode when external API keys are not set.
+- **Code-Split React Dashboard:** Role-based interfaces for Customers, Admins, and Delivery Partners featuring lazy-loaded routes and Recharts panels (`-68.1%` initial JS payload: `736.27 kB` -> `235.13 kB`), accessible confirmation modals, date/source filters, and live SSE chat streaming.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| **Backend** | Java 21, Spring Boot 3.4.5, Spring Web, Spring Data JPA, Spring Security (JWT + BCrypt), Flyway, Springdoc OpenAPI |
+| **Database & Messaging** | PostgreSQL 17, Redis 7 (optional catalog cache & rate limit), Apache Kafka (optional Transactional Outbox relay & DLT) |
+| **AI & ML** | Python 3.12, FastAPI, Scikit-learn, Pandas, NumPy, Joblib, Spring AI 1.0.0 (`OpenAI` + read-only `@Tool` calling) |
+| **Frontend** | React 18, Vite 5, React Router 6, Axios, Recharts |
+| **Observability & Load** | Spring Boot Actuator, Micrometer, Prometheus, Grafana (3 dashboards), structured JSON logging + `X-Correlation-ID`, `k6` |
+| **Containers & CI/CD** | Multi-stage Dockerfiles, Nginx, Docker Compose, Kubernetes (`StatefulSet` PVC, probes, rolling updates), GitHub Actions CI & GHCR CD |
+
+---
+
+## Documentation Index
+
+| Document | Description |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Package breakdown, order state machine, delivery scoring, outbox design |
+| [`docs/API.md`](docs/API.md) | Complete REST API endpoints, headers, RBAC matrix, ML & Actuator routes |
+| [`docs/DATABASE.md`](docs/DATABASE.md) | Flyway `V1`–`V6` schema evolution, ER diagram, constraints, indexes |
+| [`docs/ML_METHODOLOGY.md`](docs/ML_METHODOLOGY.md) | Feature engineering, zero-leakage split, model metrics, fallback rules |
+| [`docs/AI_ASSISTANT.md`](docs/AI_ASSISTANT.md) | Spring AI read-only tools, deterministic vs LLM mode, security model |
+| [`docs/TESTING.md`](docs/TESTING.md) | Automated JUnit/pytest coverage, k6 contention & throughput benchmarks |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Docker Compose, Kubernetes (Kind) manifests, GitHub Actions & GHCR guide |
+| [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) | Step-by-step live walkthrough across all customer, partner, and admin flows |
+| [`docs/RESUME_PROJECT.md`](docs/RESUME_PROJECT.md) | Architecture decisions, engineering challenges solved, measured metrics |
+
+---
+
+## Quick Start & Demo Credentials
+
+### Option 1: Docker Compose (Recommended Full Stack)
+```bash
+cp .env.example .env
+docker compose --env-file .env up -d --build --wait
+# Optional infrastructure profiles: --profile monitoring | --profile redis | --profile kafka
 ```
+- **Web Application:** `http://localhost` (override host port via `FRONTEND_PORT=18088` if port `80` is busy)
+- **Swagger UI (Backend API):** `http://localhost:8080/swagger-ui.html`
+- **FastAPI ML Docs:** `http://localhost:8000/docs`
 
----
-
-## Implementation Phases
-
-- [x] **Phase 1: Project Foundation** — Repository setup, Spring Boot 3.4.5 + Java 21, Flyway + PostgreSQL schema & seed data, JWT + BCrypt authentication, RBAC (`CUSTOMER`, `ADMIN`, `DELIVERY_PARTNER`), OpenAPI/Swagger, initial React + Vite UI.
-- [x] **Phase 2: Core Order Management System** — Store & product management, atomic inventory locking, server-priced shopping cart, transactional checkout, simulated payment gateway, order lifecycle state machine, customer & admin APIs, React UI integration.
-- [x] **Phase 3: Advanced Backend Engineering & Reliability** — 50-thread concurrency stress tests, SHA-256 `Idempotency-Key` checkout protection, weighted delivery partner assignment (Haversine + pessimistic capacity locks), Transactional Outbox + retries/DLQ + idempotent consumers, optional Kafka & Redis modules with Docker Compose profiles.
-- [ ] **Phase 4: AI & Machine Learning** — Synthetic ETA dataset, Random Forest ETA model training/evaluation, FastAPI inference service + rule-based fallback, Spring AI Operations Assistant with read-only tool calling.
-- [ ] **Phase 5: Frontend Dashboards** — ETA visualization charts, AI Operations Assistant chat UI, full telemetry visualizations.
-- [ ] **Phase 6: Testing & Observability** — Extended integration/concurrency/AI tests, Micrometer + Prometheus + Grafana, k6 load tests.
-- [ ] **Phase 7: Deployment & CI/CD** — Dockerfiles, Kubernetes manifests, GitHub Actions, Jenkinsfile, final documentation.
-
----
-
-## Phase 3 Engineering Highlights
-
-### 1. Concurrency & Overselling Prevention
-- Multi-item stock reservations in [`InventoryService`](backend/src/main/java/com/dispatchx/inventory/service/InventoryService.java) sort items by `productId` ascending before acquiring `PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE`) locks, eliminating circular lock deadlocks across overlapping carts.
-- `Inventory` retains `@Version` optimistic locking alongside database `CHECK (available_quantity >= 0)` and `CHECK (reserved_quantity >= 0)` constraints.
-- Simultaneous checkouts from the same customer are serialized via a per-customer `ReentrantLock` in [`OrderService`](backend/src/main/java/com/dispatchx/order/service/OrderService.java), preventing duplicate orders even without an `Idempotency-Key`.
-
-### 2. Checkout Idempotency (`Idempotency-Key`)
-- `POST /api/v1/orders/checkout` accepts an optional `Idempotency-Key` header tracked in `idempotency_records` with a unique constraint on `(customer_id, endpoint, idempotency_key)`.
-- Computes a SHA-256 fingerprint of the request payload:
-  - Identical retry of a completed checkout replays the cached original `OrderResponse` (`200 OK`) without re-reserving or double-charging.
-  - Concurrent duplicate requests with the same key wait for in-flight completion and return the same `orderId`.
-  - Reusing a key with a modified payload returns `409 Conflict`.
-  - Pre-order validation failures (`422`) are recorded as `FAILED` and replayed deterministically; clients retry with a fresh key after fixing cart/stock.
-
-### 3. Intelligent Delivery Partner Assignment
-- [`DeliveryAssignmentService`](backend/src/main/java/com/dispatchx/delivery/service/DeliveryAssignmentService.java) scores eligible `AVAILABLE` partners below `max_active_deliveries` using [`HaversineCalculator`](backend/src/main/java/com/dispatchx/delivery/service/HaversineCalculator.java):
-  $$\text{Score} = 0.50 \times \text{normDistance} + 0.30 \times \text{normWorkload} + 0.20 \times \text{normETA}$$
-- Lowest-scoring candidate wins deterministically; [`DeliveryPartnerRepository`](backend/src/main/java/com/dispatchx/delivery/repository/DeliveryPartnerRepository.java) acquires `PESSIMISTIC_WRITE` on the partner row before incrementing `active_deliveries_count` (marking `BUSY` at capacity), preventing concurrent assignments from exceeding capacity.
-- Every assignment stores `distance_km`, `assignment_score`, `estimated_delivery_minutes`, and a human-readable `assignment_reason`.
-
-### 4. Transactional Outbox & Optional Kafka / Redis
-- Business transactions atomically persist events (`OrderCreated`, `InventoryReserved`, `PaymentCompleted`, `PaymentFailed`, `OrderPreparing`, `OrderReady`, `DeliveryAssigned`, `DeliveryStarted`, `OrderDelivered`, `OrderCancelled`) in `outbox_events`.
-- [`OutboxRelayScheduler`](backend/src/main/java/com/dispatchx/outbox/service/OutboxRelayScheduler.java) relays due events with exponential backoff (`2^retry * 5s`) and moves exhausted events to `DEAD_LETTER`.
-- **Lightweight Dev Mode (`KAFKA_ENABLED=false`, `REDIS_ENABLED=false`):** Routes events to [`InProcessEventPublisher`](backend/src/main/java/com/dispatchx/outbox/service/InProcessEventPublisher.java) → idempotent [`DomainEventConsumer`](backend/src/main/java/com/dispatchx/outbox/service/DomainEventConsumer.java) (deduplicated via `processed_events`), and uses [`NoOpCatalogCacheService`](backend/src/main/java/com/dispatchx/cache/NoOpCatalogCacheService.java) + in-memory rate limiting.
-- **Kafka/Redis Enabled:** Uses [`KafkaEventPublisher`](backend/src/main/java/com/dispatchx/outbox/service/KafkaEventPublisher.java) + `.DLT` error handler, and [`RedisCatalogCacheService`](backend/src/main/java/com/dispatchx/cache/RedisCatalogCacheService.java) (short-TTL store/product read caching, invalidated on writes; checkout always reads PostgreSQL directly).
-
----
-
-## REST APIs (Phases 1–3)
-
-- **Auth & Discovery:** `POST /api/v1/auth/register|login`, `GET /api/v1/auth/me`, `GET /api/v1/stores`, `GET /api/v1/stores/{id}/products`, `GET /api/v1/products`
-- **Customer (`ROLE_CUSTOMER`):** `GET|POST|PUT|DELETE /api/v1/cart...`, `POST /api/v1/orders/checkout` (supports `Idempotency-Key`), `GET /api/v1/orders`, `GET /api/v1/orders/{id}`, `GET /api/v1/orders/{id}/status`, `POST /api/v1/orders/{id}/cancel`
-- **Admin (`ROLE_ADMIN`):**
-  - `GET /api/v1/admin/summary`
-  - `GET|POST|PUT|PATCH /api/v1/admin/stores...`, `/api/v1/admin/products...`, `GET|PUT /api/v1/admin/inventory...`
-  - `GET|PATCH /api/v1/admin/orders...`, `GET /api/v1/admin/payments...`
-  - `POST /api/v1/admin/orders/{orderId}/assign-delivery`, `GET /api/v1/admin/deliveries`, `GET /api/v1/admin/deliveries/order/{orderId}`, `GET /api/v1/admin/delivery-partners`
-  - `GET /api/v1/admin/outbox`, `POST /api/v1/admin/outbox/relay`, `POST /api/v1/admin/outbox/{id}/retry`
-- **Delivery Partner (`ROLE_DELIVERY_PARTNER`):** `GET /api/v1/delivery/me`, `PATCH /api/v1/delivery/me/availability`, `GET /api/v1/delivery/assignments`, `PATCH /api/v1/delivery/assignments/{deliveryId}/status`
-
----
-
-## Verified Test Results (Phase 3)
-
-Command: `JAVA_HOME=/opt/homebrew/opt/openjdk@21 mvn -o -f backend/pom.xml test` — **28/28 passed (0 failures, 0 errors, 0 skipped)**
-
-| Test Suite | Tests | Time | Coverage |
-|---|---:|---:|---|
-| `InventoryConcurrencyStressTest` | 4 | 14.01s | 50 concurrent buyers vs 10 units, 20 reverse-order overlapping carts, 10 same-customer concurrent checkouts, concurrent stock update + checkout |
-| `IdempotencyIntegrationTest` | 3 | 2.70s | Replay on identical key, `409` on payload mismatch, 8 concurrent duplicate checkouts, deterministic failed retry |
-| `DeliveryAssignmentConcurrencyTest` | 2 | 1.67s | Weighted Haversine assignment, partner ownership & lifecycle, 5 concurrent assignments vs 1 remaining slot |
-| `OutboxAndOptionalInfraTest` | 4 | 9.73s | Atomic outbox persistence & lightweight relay, retry + `DEAD_LETTER`, Kafka wrapper + listener deduplication, rate limiter (`429`) |
-| `CartAndOrderLifecycleIntegrationTest` | 4 | 5.04s | Cart pricing, checkout success/failure, stock restoration, multi-item rollback, customer isolation |
-| `AuthAndSecurityIntegrationTest` | 4 | 1.16s | Registration, seeded logins, RBAC (`401`/`403`/`200`), store pagination |
-| `CatalogAndInventoryIntegrationTest` | 1 | 0.19s | Store/product/inventory CRUD, validation, deactivation |
-| `HaversineAndScoringTest` | 2 | 0.004s | Haversine distance accuracy & deterministic scoring |
-| `OrderStatusTest` & `JwtServiceTest` | 4 | 0.008s | Order state machine & JWT claims/secret validation |
-
-Frontend build (`npm --prefix frontend run build`): **Passed** (`506ms`, `274.39 kB` bundle).
-
----
-
-## Running Locally
-
-### Lightweight Mode (Recommended for 8 GB RAM — Postgres Only)
+### Option 2: Direct Service Startup
 ```bash
 cp .env.example .env
 docker compose up -d postgres
+
+# Optional FastAPI ML service (backend uses rule-based fallback automatically if stopped)
+PYTHONPATH=ml-service ml-service/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
+
+# Backend & Frontend
 JAVA_HOME=/opt/homebrew/opt/openjdk@21 mvn -f backend/pom.xml spring-boot:run
 npm --prefix frontend run dev
 ```
+Frontend dev server runs at `http://localhost:5173`.
 
-### Optional Redis / Kafka Profiles
+### Option 3: Kubernetes Deployment
+Complete manifest deployment, rolling update, scaling, and rollback instructions are documented in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) (`k8s/00-namespace.yaml` – `k8s/07-kind-cluster.yaml`).
+
+### Seeded Demo Accounts (Password: **`DispatchX@123`**)
+| Role | Email | Key Capabilities |
+|---|---|---|
+| `CUSTOMER` | `customer@dispatchx.io` / `rohan@dispatchx.io` | Browse dark stores, live cart/checkout, idempotent retry, order tracking & cancellation |
+| `ADMIN` | `admin@dispatchx.io` | Operations Control Tower, rider dispatch, catalog/stock CRUD, outbox relay, ETA charts, AI Assistant |
+| `DELIVERY_PARTNER` | `rider1@dispatchx.io`, `rider2@dispatchx.io`, `rider3@dispatchx.io` | Toggle shift availability, view capacity workload & selection score, advance deliveries |
+
+---
+
+## Verification, ML Metrics & Load Benchmarks
+
+### Run Automated Checks
 ```bash
-# Enable Redis only
-docker compose --profile redis up -d
-REDIS_ENABLED=true JAVA_HOME=/opt/homebrew/opt/openjdk@21 mvn -f backend/pom.xml spring-boot:run
-
-# Enable Kafka only
-docker compose --profile kafka up -d
-KAFKA_ENABLED=true JAVA_HOME=/opt/homebrew/opt/openjdk@21 mvn -f backend/pom.xml spring-boot:run
+JAVA_HOME=/opt/homebrew/opt/openjdk@21 mvn -o -f backend/pom.xml test        # 39 JUnit/Spring Boot tests
+PYTHONPATH=ml-service ml-service/.venv/bin/pytest -v ml-service/tests       # 9 FastAPI/ML tests
+npm --prefix frontend run build                                             # Production Vite build
 ```
 
-Demo password for all seeded users (`admin@dispatchx.io`, `customer@dispatchx.io`, `rohan@dispatchx.io`, `rider1@dispatchx.io`): **`DispatchX@123`**
+### ETA Model Evaluation (`ml-service/artifacts/evaluation_metrics.json` — Held-Out 2,000 Test Rows)
+| Model | MAE (min) | RMSE (min) | R² | Selected |
+|---|---:|---:|---:|:---:|
+| Baseline (`LinearRegression` + `StandardScaler`) | 1.9376 | 2.4594 | 0.9384 | No |
+| Primary (`RandomForestRegressor`, 80 trees, depth 12) | **1.6288** | **2.0641** | **0.9566** | **Yes (`eta-rf-v1.0.0`)** |
+
+*Evaluated offline on 10,000 synthetic training/test records (`random_seed=42`) to validate zero-leakage feature engineering and model serving behavior.*
+
+### k6 Load & Contention Benchmarks (PostgreSQL 17.5)
+| Scenario | Workload | Throughput | p50 Latency | p95 Latency | p99 Latency | Failure Rate |
+|---|---|---:|---:|---:|---:|---:|
+| [`smoke.js`](load-tests/smoke.js) | 2 VUs (12s) | 81.92 req/s | 5.01 ms | 20.58 ms | — | **0.00%** |
+| [`inventory-contention.js`](load-tests/inventory-contention.js) | 20 VUs racing on stock=5 | 32.20 req/s | 75.23 ms | 117.35 ms | 159.89 ms | **0.00%** (excl. expected `422`) |
+| [`load.js`](load-tests/load.js) | 2 → 12 VUs (33s mixed) | 191.59 req/s | 4.16 ms | 32.06 ms | 90.81 ms | **0.00%** |
+| [`stress.js`](load-tests/stress.js) | 4 → 24 VUs (35s) | 137.75 req/s | 16.12 ms | 434.54 ms | 631.00 ms | **0.00%** |
