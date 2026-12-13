@@ -69,13 +69,8 @@ public class AdminAnalyticsController {
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Get platform operational metrics including deliveries, outbox, and infra toggles (Admin only)")
     public ResponseEntity<ApiResponse<PlatformSummaryResponse>> getSummary() {
-        long availablePartners = deliveryPartnerRepository.findAll().stream()
-                .filter(p -> p.getAvailabilityStatus() == AvailabilityStatus.AVAILABLE)
-                .count();
-        BigDecimal revenue = paymentRepository.findAll().stream()
-                .filter(p -> p.getStatus() == PaymentStatus.SUCCEEDED)
-                .map(p -> p.getAmount())
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        long availablePartners = deliveryPartnerRepository.countByAvailabilityStatus(AvailabilityStatus.AVAILABLE);
+        BigDecimal revenue = paymentRepository.sumAmountByStatus(PaymentStatus.SUCCEEDED);
 
         long pendingOutbox = outboxEventRepository.countByStatus(OutboxStatus.PENDING);
         long publishedOutbox = outboxEventRepository.countByStatus(OutboxStatus.PUBLISHED);
@@ -84,7 +79,7 @@ public class AdminAnalyticsController {
 
         PlatformSummaryResponse summary = new PlatformSummaryResponse(
                 userRepository.count(),
-                storeRepository.findByActiveTrue().size(),
+                storeRepository.countByActiveTrue(),
                 productRepository.count(),
                 availablePartners,
                 orderRepository.count(),

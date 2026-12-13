@@ -6,6 +6,7 @@ import com.dispatchx.cart.repository.CartRepository;
 import com.dispatchx.cart.service.CartService;
 import com.dispatchx.common.exception.BusinessRuleException;
 import com.dispatchx.common.exception.ResourceNotFoundException;
+import com.dispatchx.common.observability.DispatchXMetrics;
 import com.dispatchx.customer.entity.Customer;
 import com.dispatchx.customer.repository.CustomerRepository;
 import com.dispatchx.inventory.service.InventoryService;
@@ -24,6 +25,7 @@ import com.dispatchx.payment.repository.PaymentRepository;
 import com.dispatchx.store.entity.Store;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +55,7 @@ public class OrderPersistenceService {
     private final InventoryService inventoryService;
     private final CartService cartService;
     private final OutboxService outboxService;
+    private final DispatchXMetrics metrics;
 
     public OrderPersistenceService(
             CustomerRepository customerRepository,
@@ -63,6 +66,21 @@ public class OrderPersistenceService {
             CartService cartService,
             OutboxService outboxService
     ) {
+        this(customerRepository, cartRepository, orderRepository, paymentRepository,
+                inventoryService, cartService, outboxService, DispatchXMetrics.noop());
+    }
+
+    @Autowired
+    public OrderPersistenceService(
+            CustomerRepository customerRepository,
+            CartRepository cartRepository,
+            OrderRepository orderRepository,
+            PaymentRepository paymentRepository,
+            InventoryService inventoryService,
+            CartService cartService,
+            OutboxService outboxService,
+            DispatchXMetrics metrics
+    ) {
         this.customerRepository = customerRepository;
         this.cartRepository = cartRepository;
         this.orderRepository = orderRepository;
@@ -70,6 +88,7 @@ public class OrderPersistenceService {
         this.inventoryService = inventoryService;
         this.cartService = cartService;
         this.outboxService = outboxService;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -140,6 +159,7 @@ public class OrderPersistenceService {
                 "itemCount", stockItems.size()
         ));
 
+        metrics.recordOrderCreated(zone);
         log.info("Order {} created with inventory reserved (total={})", order.getOrderNumber(), total);
         return new ReservedOrderContext(order.getId(), payment.getId(), paymentRef, total, request.paymentMethod());
     }
@@ -170,6 +190,7 @@ public class OrderPersistenceService {
                 "amount", payment.getAmount()
         ));
 
+        metrics.recordPaymentOutcome(payment.getMethod(), true);
         log.info("Order {} payment succeeded (ref={})", order.getOrderNumber(), payment.getPaymentReference());
         return OrderResponse.from(order, payment, true);
     }
@@ -201,6 +222,7 @@ public class OrderPersistenceService {
                 "reason", failureReason
         ));
 
+        metrics.recordPaymentOutcome(payment.getMethod(), false);
         log.warn("Order {} payment failed (reason={}); reserved inventory restored",
                 order.getOrderNumber(), failureReason);
         return OrderResponse.from(order, payment, true);

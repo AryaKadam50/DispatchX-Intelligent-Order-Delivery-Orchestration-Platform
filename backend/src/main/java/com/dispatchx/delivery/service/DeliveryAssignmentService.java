@@ -4,6 +4,7 @@ import com.dispatchx.common.dto.PagedResponse;
 import com.dispatchx.common.exception.BusinessRuleException;
 import com.dispatchx.common.exception.ResourceNotFoundException;
 import com.dispatchx.common.exception.UnauthorizedAccessException;
+import com.dispatchx.common.observability.DispatchXMetrics;
 import com.dispatchx.delivery.dto.DeliveryAssignmentResponse;
 import com.dispatchx.delivery.dto.DeliveryPartnerProfileResponse;
 import com.dispatchx.delivery.entity.AvailabilityStatus;
@@ -12,6 +13,9 @@ import com.dispatchx.delivery.entity.DeliveryPartner;
 import com.dispatchx.delivery.entity.DeliveryStatus;
 import com.dispatchx.delivery.repository.DeliveryPartnerRepository;
 import com.dispatchx.delivery.repository.DeliveryRepository;
+import com.dispatchx.eta.dto.EtaPredictionResponse;
+import com.dispatchx.eta.entity.EtaPrediction;
+import com.dispatchx.eta.service.EtaPredictionService;
 import com.dispatchx.order.entity.Order;
 import com.dispatchx.order.entity.OrderStatus;
 import com.dispatchx.order.repository.OrderRepository;
@@ -19,6 +23,7 @@ import com.dispatchx.outbox.service.OutboxService;
 import com.dispatchx.store.entity.Store;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -50,26 +55,47 @@ public class DeliveryAssignmentService {
     private final DeliveryPartnerRepository partnerRepository;
     private final OrderRepository orderRepository;
     private final OutboxService outboxService;
+    private final EtaPredictionService etaPredictionService;
     private final double distanceWeight;
     private final double workloadWeight;
     private final double etaWeight;
+    private final DispatchXMetrics metrics;
 
     public DeliveryAssignmentService(
             DeliveryRepository deliveryRepository,
             DeliveryPartnerRepository partnerRepository,
             OrderRepository orderRepository,
             OutboxService outboxService,
+            EtaPredictionService etaPredictionService,
+            double distanceWeight,
+            double workloadWeight,
+            double etaWeight
+    ) {
+        this(deliveryRepository, partnerRepository, orderRepository, outboxService, etaPredictionService,
+                distanceWeight, workloadWeight, etaWeight, DispatchXMetrics.noop());
+    }
+
+    @Autowired
+    public DeliveryAssignmentService(
+            DeliveryRepository deliveryRepository,
+            DeliveryPartnerRepository partnerRepository,
+            OrderRepository orderRepository,
+            OutboxService outboxService,
+            EtaPredictionService etaPredictionService,
             @Value("${dispatchx.assignment.weights.distance:0.50}") double distanceWeight,
             @Value("${dispatchx.assignment.weights.workload:0.30}") double workloadWeight,
-            @Value("${dispatchx.assignment.weights.eta:0.20}") double etaWeight
+            @Value("${dispatchx.assignment.weights.eta:0.20}") double etaWeight,
+            DispatchXMetrics metrics
     ) {
         this.deliveryRepository = deliveryRepository;
         this.partnerRepository = partnerRepository;
         this.orderRepository = orderRepository;
         this.outboxService = outboxService;
+        this.etaPredictionService = etaPredictionService;
         this.distanceWeight = distanceWeight;
         this.workloadWeight = workloadWeight;
         this.etaWeight = etaWeight;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -79,7 +105,8 @@ public class DeliveryAssignmentService {
 
         Optional<Delivery> existing = deliveryRepository.findByOrderId(orderId);
         if (existing.isPresent()) {
-            return DeliveryAssignmentResponse.from(existing.get());
+            EtaPredictionResponse latestEta = etaPredictionService.getLatestEtaForOrder(orderId).orElse(null);
+            return DeliveryAssignmentResponse.from(existing.get(), latestEta);
         }
 
         if (order.getStatus() != OrderStatus.PAYMENT_CONFIRMED
@@ -119,6 +146,9 @@ public class DeliveryAssignmentService {
             }
             partnerRepository.save(lockedPartner);
 
+            EtaPrediction eta = etaPredictionService.predictAndSaveForAssignment(order, lockedPartner);
+            int etaMinutes = (int) Math.max(1, Math.round(eta.getPredictedDurationMinutes()));
+
             String reason = String.format(
                     "Selected partner #%d (%s) from %d candidate(s): score=%.4f "
                             + "[distance=%.2fkm (norm=%.2f * w=%.2f), workload=%d/%d (norm=%.2f * w=%.2f), "
@@ -145,7 +175,7 @@ public class DeliveryAssignmentService {
                     candidate.distanceKm(),
                     candidate.totalScore(),
                     reason,
-                    candidate.predictedMinutes()
+                    etaMinutes
             ));
 
             outboxService.recordEvent("Order", String.valueOf(order.getId()), "DeliveryAssigned", Map.of(
@@ -154,12 +184,16 @@ public class DeliveryAssignmentService {
                     "deliveryId", delivery.getId(),
                     "partnerId", lockedPartner.getId(),
                     "score", candidate.totalScore(),
-                    "distanceKm", candidate.distanceKm()
+                    "distanceKm", candidate.distanceKm(),
+                    "predictedEtaMinutes", eta.getPredictedDurationMinutes(),
+                    "predictionSource", eta.getPredictionSource().name()
             ));
 
-            log.info("Assigned partnerId={} to order={} score={}",
-                    lockedPartner.getId(), order.getOrderNumber(), candidate.totalScore());
-            return DeliveryAssignmentResponse.from(delivery);
+            metrics.recordDeliveryAssigned(store.getZone(), eta.getPredictionSource().name());
+            log.info("Assigned partnerId={} to order={} score={} eta={}m ({})",
+                    lockedPartner.getId(), order.getOrderNumber(), candidate.totalScore(),
+                    eta.getPredictedDurationMinutes(), eta.getPredictionSource());
+            return DeliveryAssignmentResponse.from(delivery, EtaPredictionResponse.from(eta));
         }
 
         throw new BusinessRuleException("All candidate delivery partners reached capacity concurrently");
@@ -224,14 +258,16 @@ public class DeliveryAssignmentService {
     public DeliveryAssignmentResponse getAssignmentByOrder(Long orderId) {
         Delivery delivery = deliveryRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("No delivery assignment found for order: " + orderId));
-        return DeliveryAssignmentResponse.from(delivery);
+        return DeliveryAssignmentResponse.from(
+                delivery, etaPredictionService.getLatestEtaForOrder(orderId).orElse(null));
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<DeliveryAssignmentResponse> listAllDeliveries(int page, int size) {
         return PagedResponse.from(
                 deliveryRepository.findAllByOrderByAssignedAtDesc(PageRequest.of(page, Math.min(size, 50)))
-                        .map(DeliveryAssignmentResponse::from));
+                        .map(d -> DeliveryAssignmentResponse.from(
+                                d, etaPredictionService.getLatestEtaForOrder(d.getOrder().getId()).orElse(null))));
     }
 
     @Transactional(readOnly = true)
@@ -294,19 +330,22 @@ public class DeliveryAssignmentService {
                     "partnerId", partner.getId()
             ));
         } else if (targetStatus == DeliveryStatus.DELIVERED) {
-            delivery.setDeliveredAt(Instant.now());
+            Instant deliveredAt = Instant.now();
+            delivery.setDeliveredAt(deliveredAt);
             if (order.getStatus() != OrderStatus.OUT_FOR_DELIVERY) {
                 advanceOrderToOutForDelivery(order);
             }
             order.transitionTo(OrderStatus.DELIVERED);
             orderRepository.save(order);
             releasePartnerCapacity(partner);
+            etaPredictionService.recordActualDeliveryDuration(order, deliveredAt);
             outboxService.recordEvent("Order", String.valueOf(order.getId()), "OrderDelivered", Map.of(
                     "orderId", order.getId(),
                     "orderNumber", order.getOrderNumber(),
                     "deliveryId", delivery.getId(),
                     "partnerId", partner.getId()
             ));
+            metrics.recordDeliveryCompleted(order.getDeliveryZone());
         } else if (targetStatus == DeliveryStatus.FAILED) {
             if (order.getStatus() == OrderStatus.OUT_FOR_DELIVERY) {
                 order.transitionTo(OrderStatus.DELIVERY_FAILED);
@@ -315,7 +354,9 @@ public class DeliveryAssignmentService {
             releasePartnerCapacity(partner);
         }
 
-        return DeliveryAssignmentResponse.from(deliveryRepository.save(delivery));
+        Delivery saved = deliveryRepository.save(delivery);
+        return DeliveryAssignmentResponse.from(
+                saved, etaPredictionService.getLatestEtaForOrder(order.getId()).orElse(null));
     }
 
     private void advanceOrderToOutForDelivery(Order order) {

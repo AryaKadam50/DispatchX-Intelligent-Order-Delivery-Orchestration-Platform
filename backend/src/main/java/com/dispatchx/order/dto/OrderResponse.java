@@ -1,5 +1,6 @@
 package com.dispatchx.order.dto;
 
+import com.dispatchx.eta.dto.EtaPredictionResponse;
 import com.dispatchx.order.entity.Order;
 import com.dispatchx.order.entity.OrderStatus;
 import com.dispatchx.payment.entity.Payment;
@@ -29,6 +30,7 @@ public record OrderResponse(
         String failureReason,
         List<OrderItemResponse> items,
         PaymentSummary payment,
+        EtaPredictionResponse etaPrediction,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -54,6 +56,15 @@ public record OrderResponse(
     }
 
     public static OrderResponse from(Order order, Payment payment, boolean includeItems) {
+        return from(order, payment, null, includeItems);
+    }
+
+    public static OrderResponse from(
+            Order order,
+            Payment payment,
+            EtaPredictionResponse etaPrediction,
+            boolean includeItems
+    ) {
         List<OrderItemResponse> itemList = includeItems
                 ? order.getItems().stream().map(OrderItemResponse::from).toList()
                 : List.of();
@@ -75,6 +86,7 @@ public record OrderResponse(
                 order.getFailureReason(),
                 itemList,
                 PaymentSummary.from(payment),
+                etaPrediction,
                 order.getCreatedAt(),
                 order.getUpdatedAt()
         );

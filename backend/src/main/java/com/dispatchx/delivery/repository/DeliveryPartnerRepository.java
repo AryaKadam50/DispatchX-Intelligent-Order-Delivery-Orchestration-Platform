@@ -35,4 +35,6 @@ public interface DeliveryPartnerRepository extends JpaRepository<DeliveryPartner
 
     @EntityGraph(attributePaths = {"user"})
     List<DeliveryPartner> findAllByOrderByIdAsc();
+
+    long countByAvailabilityStatus(AvailabilityStatus status);
 }

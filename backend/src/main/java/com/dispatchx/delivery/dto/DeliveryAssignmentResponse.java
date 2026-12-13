@@ -2,6 +2,7 @@ package com.dispatchx.delivery.dto;
 
 import com.dispatchx.delivery.entity.Delivery;
 import com.dispatchx.delivery.entity.DeliveryStatus;
+import com.dispatchx.eta.dto.EtaPredictionResponse;
 
 import java.time.Instant;
 
@@ -21,12 +22,17 @@ public record DeliveryAssignmentResponse(
         Double assignmentScore,
         String assignmentReason,
         Integer estimatedDeliveryMinutes,
+        EtaPredictionResponse etaPrediction,
         Instant assignedAt,
         Instant acceptedAt,
         Instant pickedUpAt,
         Instant deliveredAt
 ) {
     public static DeliveryAssignmentResponse from(Delivery delivery) {
+        return from(delivery, null);
+    }
+
+    public static DeliveryAssignmentResponse from(Delivery delivery, EtaPredictionResponse etaPrediction) {
         return new DeliveryAssignmentResponse(
                 delivery.getId(),
                 delivery.getOrder().getId(),
@@ -43,6 +49,7 @@ public record DeliveryAssignmentResponse(
                 delivery.getAssignmentScore(),
                 delivery.getAssignmentReason(),
                 delivery.getEstimatedDeliveryMinutes(),
+                etaPrediction,
                 delivery.getAssignedAt(),
                 delivery.getAcceptedAt(),
                 delivery.getPickedUpAt(),

@@ -1,0 +1,38 @@
+{
+  "model_version": "eta-rf-v1.0.0",
+  "dataset_records": 10000,
+  "train_records": 8000,
+  "test_records": 2000,
+  "random_seed": 42,
+  "features": [
+    "distance_km",
+    "store_prep_time_minutes",
+    "partner_workload_ratio",
+    "active_deliveries_count",
+    "hour_of_day",
+    "day_of_week",
+    "partner_avg_delivery_minutes",
+    "prep_delay_minutes"
+  ],
+  "baseline_linear_regression": {
+    "mae": 1.9376,
+    "rmse": 2.4594,
+    "r2": 0.9384
+  },
+  "random_forest": {
+    "mae": 1.6288,
+    "rmse": 2.0641,
+    "r2": 0.9566
+  },
+  "selected_model": "RandomForestRegressor",
+  "feature_importance": {
+    "distance_km": 0.7205,
+    "store_prep_time_minutes": 0.0857,
+    "active_deliveries_count": 0.0593,
+    "partner_workload_ratio": 0.0548,
+    "hour_of_day": 0.0428,
+    "prep_delay_minutes": 0.0275,
+    "partner_avg_delivery_minutes": 0.007,
+    "day_of_week": 0.0024
+  }
+}

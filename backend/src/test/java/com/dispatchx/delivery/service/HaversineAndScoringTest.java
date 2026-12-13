@@ -28,7 +28,7 @@ class HaversineAndScoringTest {
 
     @Test
     void prefersCloserAndLessLoadedPartnerDeterministically() {
-        DeliveryAssignmentService service = new DeliveryAssignmentService(null, null, null, null, 0.50, 0.30, 0.20);
+        DeliveryAssignmentService service = new DeliveryAssignmentService(null, null, null, null, null, 0.50, 0.30, 0.20);
 
         Store store = new Store("Bandra Hub", "Bandra", "Hill Road", 19.0544, 72.8322, 8);
         Order order = new Order(

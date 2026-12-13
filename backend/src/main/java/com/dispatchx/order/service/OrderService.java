@@ -3,8 +3,10 @@ package com.dispatchx.order.service;
 import com.dispatchx.common.dto.PagedResponse;
 import com.dispatchx.common.exception.ResourceNotFoundException;
 import com.dispatchx.common.exception.UnauthorizedAccessException;
+import com.dispatchx.common.observability.DispatchXMetrics;
 import com.dispatchx.customer.entity.Customer;
 import com.dispatchx.customer.repository.CustomerRepository;
+import com.dispatchx.eta.service.EtaPredictionService;
 import com.dispatchx.idempotency.service.IdempotencyService;
 import com.dispatchx.idempotency.service.IdempotencyService.IdempotentExecutionResult;
 import com.dispatchx.inventory.service.InventoryService;
@@ -23,12 +25,14 @@ import com.dispatchx.payment.entity.PaymentStatus;
 import com.dispatchx.payment.repository.PaymentRepository;
 import com.dispatchx.payment.service.SimulatedPaymentGateway;
 import com.dispatchx.payment.service.SimulatedPaymentGateway.GatewayResult;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -47,6 +51,8 @@ public class OrderService {
     private final InventoryService inventoryService;
     private final IdempotencyService idempotencyService;
     private final OutboxService outboxService;
+    private final EtaPredictionService etaPredictionService;
+    private final DispatchXMetrics metrics;
     private final ConcurrentHashMap<Long, ReentrantLock> customerCheckoutLocks = new ConcurrentHashMap<>();
 
     public OrderService(
@@ -57,7 +63,25 @@ public class OrderService {
             CustomerRepository customerRepository,
             InventoryService inventoryService,
             IdempotencyService idempotencyService,
-            OutboxService outboxService
+            OutboxService outboxService,
+            EtaPredictionService etaPredictionService
+    ) {
+        this(persistenceService, paymentGateway, orderRepository, paymentRepository, customerRepository,
+                inventoryService, idempotencyService, outboxService, etaPredictionService, DispatchXMetrics.noop());
+    }
+
+    @Autowired
+    public OrderService(
+            OrderPersistenceService persistenceService,
+            SimulatedPaymentGateway paymentGateway,
+            OrderRepository orderRepository,
+            PaymentRepository paymentRepository,
+            CustomerRepository customerRepository,
+            InventoryService inventoryService,
+            IdempotencyService idempotencyService,
+            OutboxService outboxService,
+            EtaPredictionService etaPredictionService,
+            DispatchXMetrics metrics
     ) {
         this.persistenceService = persistenceService;
         this.paymentGateway = paymentGateway;
@@ -67,6 +91,8 @@ public class OrderService {
         this.inventoryService = inventoryService;
         this.idempotencyService = idempotencyService;
         this.outboxService = outboxService;
+        this.etaPredictionService = etaPredictionService;
+        this.metrics = metrics;
     }
 
     public OrderResponse checkout(Long userId, CheckoutRequest request) {
@@ -95,6 +121,8 @@ public class OrderService {
     private OrderResponse executeSerializedCustomerCheckout(Long userId, CheckoutRequest request) {
         ReentrantLock lock = customerCheckoutLocks.computeIfAbsent(userId, k -> new ReentrantLock());
         lock.lock();
+        long startNanos = System.nanoTime();
+        String outcome = "error";
         try {
             ReservedOrderContext ctx = persistenceService.createOrderAndReserveInventory(userId, request);
 
@@ -107,11 +135,14 @@ public class OrderService {
             );
 
             if (gatewayResult.succeeded()) {
+                outcome = "succeeded";
                 return persistenceService.confirmPaymentAndClearCart(ctx.orderId(), ctx.paymentId());
             }
+            outcome = "payment_failed";
             return persistenceService.failPaymentAndRestoreInventory(
                     ctx.orderId(), ctx.paymentId(), gatewayResult.failureReason());
         } finally {
+            metrics.recordCheckoutLatency(outcome, System.nanoTime() - startNanos);
             lock.unlock();
         }
     }
@@ -122,22 +153,23 @@ public class OrderService {
                 .orElseThrow(() -> new ResourceNotFoundException("Customer profile not found"));
         Pageable pageable = PageRequest.of(page, Math.min(size, 50));
         Page<Order> orders = orderRepository.findByCustomerIdOrderByCreatedAtDesc(customer.getId(), pageable);
-        return PagedResponse.from(orders.map(order -> OrderResponse.from(
-                order, paymentRepository.findByOrderId(order.getId()).orElse(null), false)));
+        return toPagedOrderResponses(orders);
     }
 
     @Transactional(readOnly = true)
     public OrderResponse getCustomerOrder(Long userId, Long orderId) {
         Order order = loadAuthorizedCustomerOrder(userId, orderId);
         Payment payment = paymentRepository.findByOrderId(orderId).orElse(null);
-        return OrderResponse.from(order, payment, true);
+        return OrderResponse.from(
+                order, payment, etaPredictionService.getLatestEtaForOrder(orderId).orElse(null), true);
     }
 
     @Transactional(readOnly = true)
     public OrderStatusResponse getCustomerOrderStatus(Long userId, Long orderId) {
         Order order = loadAuthorizedCustomerOrder(userId, orderId);
         Payment payment = paymentRepository.findByOrderId(orderId).orElse(null);
-        return OrderStatusResponse.from(order, payment);
+        return OrderStatusResponse.from(
+                order, payment, etaPredictionService.getLatestEtaForOrder(orderId).orElse(null));
     }
 
     @Transactional
@@ -152,8 +184,24 @@ public class OrderService {
         Page<Order> orders = status == null
                 ? orderRepository.findAllByOrderByCreatedAtDesc(pageable)
                 : orderRepository.findByStatusOrderByCreatedAtDesc(status, pageable);
+        return toPagedOrderResponses(orders);
+    }
+
+    private PagedResponse<OrderResponse> toPagedOrderResponses(Page<Order> orders) {
+        List<Long> orderIds = orders.getContent().stream().map(Order::getId).toList();
+        if (orderIds.isEmpty()) {
+            return PagedResponse.from(orders.map(o -> OrderResponse.from(o, null, null, false)));
+        }
+        Map<Long, Payment> paymentsByOrderId = new java.util.HashMap<>();
+        for (Payment p : paymentRepository.findByOrderIdIn(orderIds)) {
+            paymentsByOrderId.put(p.getOrder().getId(), p);
+        }
+        var etaByOrderId = etaPredictionService.getLatestEtaMapForOrders(orderIds);
         return PagedResponse.from(orders.map(order -> OrderResponse.from(
-                order, paymentRepository.findByOrderId(order.getId()).orElse(null), false)));
+                order,
+                paymentsByOrderId.get(order.getId()),
+                etaByOrderId.get(order.getId()),
+                false)));
     }
 
     @Transactional(readOnly = true)
@@ -161,7 +209,8 @@ public class OrderService {
         Order order = orderRepository.findDetailedById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId));
         Payment payment = paymentRepository.findByOrderId(orderId).orElse(null);
-        return OrderResponse.from(order, payment, true);
+        return OrderResponse.from(
+                order, payment, etaPredictionService.getLatestEtaForOrder(orderId).orElse(null), true);
     }
 
     @Transactional
@@ -181,10 +230,14 @@ public class OrderService {
             order.setFailureReason(request.reason().trim());
         }
         order = orderRepository.save(order);
+        if (order.getStatus() == OrderStatus.DELIVERED) {
+            etaPredictionService.recordActualDeliveryDuration(order, Instant.now());
+        }
         recordLifecycleOutboxEvent(order);
 
         Payment payment = paymentRepository.findByOrderId(orderId).orElse(null);
-        return OrderResponse.from(order, payment, true);
+        return OrderResponse.from(
+                order, payment, etaPredictionService.getLatestEtaForOrder(orderId).orElse(null), true);
     }
 
     private OrderResponse cancelOrderInternal(Order order, String reason) {

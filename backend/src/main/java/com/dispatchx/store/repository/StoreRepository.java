@@ -12,4 +12,5 @@ public interface StoreRepository extends JpaRepository<Store, Long> {
     List<Store> findByZoneIgnoreCaseAndActiveTrue(String zone);
     Page<Store> findByActiveTrue(Pageable pageable);
     Page<Store> findByZoneIgnoreCaseAndActiveTrue(String zone, Pageable pageable);
+    long countByActiveTrue();
 }

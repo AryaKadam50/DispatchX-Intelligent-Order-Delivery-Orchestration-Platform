@@ -11,6 +11,9 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface OrderRepository extends JpaRepository<Order, Long> {
@@ -30,4 +33,12 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     @EntityGraph(attributePaths = {"store", "customer", "customer.user"})
     Page<Order> findByStatusOrderByCreatedAtDesc(OrderStatus status, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"store"})
+    List<Order> findByStatusIn(Collection<OrderStatus> statuses);
+
+    @EntityGraph(attributePaths = {"store"})
+    List<Order> findByCreatedAtBetween(Instant start, Instant end);
+
+    long countByStoreIdAndStatusIn(Long storeId, Collection<OrderStatus> statuses);
 }
