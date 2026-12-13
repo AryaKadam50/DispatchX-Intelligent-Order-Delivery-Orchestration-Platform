@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+data/
+tests/
+artifacts/actual_vs_predicted.png
+*.pyc
+.DS_Store

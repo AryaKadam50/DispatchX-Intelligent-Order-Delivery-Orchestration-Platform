@@ -20,6 +20,8 @@ frontend/.vite/
 # Environment & IDE
 .env
 .env.local
+k8s/*.local.yaml
+k8s/02-secrets.yaml
 .idea/
 *.iml
 .vscode/
